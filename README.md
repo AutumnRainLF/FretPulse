@@ -1,6 +1,6 @@
 # 弦律 FretPulse — 现实吉他音游 App
 
-> **代码仓库**：<https://github.com/AutumnRainLF/guitar-rhythm>
+> **代码仓库**：<https://github.com/AutumnRainLF/FretPulse>
 
 **弦律 FretPulse** 是一款基于麦克风实时音频识别的跨端吉他音游应用（Web + Android）。玩家使用真实吉他（木吉他 / 电吉他不插电 / 声卡直连）演奏，系统通过低延迟 DSP 管线实时识别拨弦起音、单音音高与开放和弦，并与导入乐谱编译生成的 BPM 节奏谱面精准对齐判定。
 
