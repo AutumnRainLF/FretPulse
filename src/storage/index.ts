@@ -16,8 +16,12 @@ export { deleteChart, getChart, listSavedCharts, saveChart } from './chartStore'
 export {
   clearPracticeRecords,
   computeChartBests,
+  computePracticeHeatmap,
+  computePracticeStreak,
   listPracticeRecords,
   savePracticeRecord,
   type ChartBestRecord,
+  type PracticeDayBucket,
   type PracticeRecord,
+  type PracticeStreakStats,
 } from './recordStore';

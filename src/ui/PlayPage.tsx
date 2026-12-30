@@ -18,7 +18,14 @@ import {
   type GuitarStringNumber,
 } from '../chart';
 import { CORE_CHORD_NAMES, GuitarChordDetector } from '../dsp/chordDetector';
-import { findNearestGuitarString, midiToFreq } from '../dsp/musicTheory';
+import {
+  applyTuningAndCapoToNotes,
+  buildGuitarStringSpecs,
+  findNearestGuitarString,
+  getTuningPreset,
+  midiToFreq,
+  type TuningPresetId,
+} from '../dsp/musicTheory';
 import { PluckOnsetDetector } from '../dsp/onsetDetector';
 import { GuitarPitchDetector } from '../dsp/pitchDetector';
 import { AdaptiveNoiseGate } from '../dsp/preprocess';
@@ -30,6 +37,7 @@ import {
   buildLoopBounds,
   buildMeasureTimeline,
   type GameStatsSnapshot,
+  type JudgeGrade,
   type JudgePreset,
   type MetronomeStyle,
 } from '../game';
@@ -63,6 +71,7 @@ import {
   IconSliders,
   IconSpark,
 } from './Icons';
+import { ModalDialog } from './ModalDialog';
 import { ResultPage } from './ResultPage';
 
 export interface PlayPageProps {
@@ -85,6 +94,8 @@ export interface PlayPageProps {
   graphicsQuality: GraphicsQuality;
   cameraPreset: CameraAnglePreset;
   immersivePlay: boolean;
+  tuningPreset: TuningPresetId;
+  capoFret: number;
   theme: ThemeId;
   onStartMic: (deviceId?: string | null) => Promise<void>;
   subscribeFrames: (listener: (frame: RawAudioFrame) => void) => () => void;
@@ -110,7 +121,7 @@ export interface PlayPageProps {
 type SessionMode = 'idle' | 'playing' | 'paused' | 'result';
 type PracticeFilter = 'all' | 'single' | 'chord';
 
-const LEAD_IN_MEASURES = 4;
+const LEAD_IN_MEASURES = 1;
 
 function computeRank(accuracyPct: number): 'S' | 'A' | 'B' | 'C' | 'D' {
   if (accuracyPct >= 95) return 'S';
@@ -140,6 +151,8 @@ export function PlayPage({
   graphicsQuality,
   cameraPreset,
   immersivePlay,
+  tuningPreset,
+  capoFret,
   theme,
   onStartMic,
   subscribeFrames,
@@ -185,6 +198,15 @@ export function PlayPage({
     totalBars: number;
     beat: number;
   } | null>(null);
+  const [progressSongMs, setProgressSongMs] = useState(0);
+  const [lastJudgeDisplay, setLastJudgeDisplay] = useState<{
+    id: number;
+    grade: JudgeGrade;
+    deltaMs: number;
+    label: string;
+  } | null>(null);
+  const judgeSeqRef = useRef(0);
+  const judgeClearTimerRef = useRef<number | null>(null);
 
   const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
   const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
@@ -228,6 +250,19 @@ export function PlayPage({
     if (practiceFilter === 'chord') return activeTrack.notes.filter((n) => n.kind === 'chord');
     return activeTrack.notes;
   }, [activeTrack, practiceFilter]);
+
+  const effectiveNotes = useMemo(
+    () => applyTuningAndCapoToNotes(filteredNotes, tuningPreset, capoFret),
+    [filteredNotes, tuningPreset, capoFret],
+  );
+
+  const activeStringSpecs = useMemo(
+    () => buildGuitarStringSpecs(tuningPreset, capoFret, a4Hz),
+    [tuningPreset, capoFret, a4Hz],
+  );
+  const activeStringSpecsRef = useRef(activeStringSpecs);
+  activeStringSpecsRef.current = activeStringSpecs;
+  const activeTuningSpec = useMemo(() => getTuningPreset(tuningPreset), [tuningPreset]);
 
   const hasChords = useMemo(
     () => filteredNotes.some((n) => n.kind === 'chord'),
@@ -326,7 +361,7 @@ export function PlayPage({
       engineRef.current = null;
       return;
     }
-    engineRef.current = new RhythmJudgeEngine(filteredNotes, judgePreset, waitMode);
+    engineRef.current = new RhythmJudgeEngine(effectiveNotes, judgePreset, waitMode);
     metronomeRef.current.setBeats(
       buildBeatGrid(
         chart.ppq,
@@ -337,14 +372,14 @@ export function PlayPage({
       ),
     );
     metronomeRef.current.setEnabled(metronomeOn);
-    backingRef.current.setNotes(filteredNotes);
+    backingRef.current.setNotes(effectiveNotes);
     backingRef.current.setEnabled(backingEnabled);
     backingRef.current.setTone(guitarTone);
     backingRef.current.setVolume(backingVolume);
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
     setStats(engineRef.current.getSnapshot());
-  }, [chart, activeTrack, filteredNotes, maxSongMs]);
+  }, [chart, activeTrack, effectiveNotes, maxSongMs]);
 
   useEffect(() => {
     clockRef.current.setOffsetMs(calibratedOffsetMs);
@@ -409,15 +444,15 @@ export function PlayPage({
     }
   }, [a4Hz, noiseGateRms]);
 
-  // Dynamically merge chart-specific chord symbols with core templates so imported chords always match
+  // Dynamically merge chart-specific chord symbols with core templates so imported/transposed chords always match
   useEffect(() => {
     const detector = chordDetectorRef.current;
     if (!detector) return;
-    const chartChords = filteredNotes
+    const chartChords = effectiveNotes
       .filter((n): n is ChordChartNote => n.kind === 'chord')
       .map((n) => n.chordName);
     detector.setChordNames([...CORE_CHORD_NAMES, ...chartChords]);
-  }, [filteredNotes]);
+  }, [effectiveNotes]);
 
   // Mount / dispose Three.js 3D renderer cleanly when switching 3D/2D or exiting result screen.
   useEffect(() => {
@@ -520,6 +555,21 @@ export function PlayPage({
           playJudgeFeedbackSfx(ctx, ev.grade, sfxVolRef.current);
         }
       }
+      const lastEv = events[events.length - 1];
+      judgeSeqRef.current += 1;
+      setLastJudgeDisplay({
+        id: judgeSeqRef.current,
+        grade: lastEv.grade,
+        deltaMs: lastEv.deltaMs,
+        label: lastEv.label,
+      });
+      if (judgeClearTimerRef.current !== null) {
+        window.clearTimeout(judgeClearTimerRef.current);
+      }
+      judgeClearTimerRef.current = window.setTimeout(() => {
+        setLastJudgeDisplay(null);
+      }, 1150);
+
       if (hitEffectsRef.current.length > 24) {
         hitEffectsRef.current = hitEffectsRef.current.slice(-24);
       }
@@ -555,7 +605,7 @@ export function PlayPage({
       );
 
       if (pitch) {
-        const nearest = findNearestGuitarString(pitch.freqHz);
+        const nearest = findNearestGuitarString(pitch.freqHz, activeStringSpecsRef.current);
         livePitchRef.current = { string: nearest.string.stringNumber, noteName: pitch.noteName };
       } else {
         livePitchRef.current = { string: null, noteName: null };
@@ -798,6 +848,7 @@ export function PlayPage({
         if (nowMs - lastHudUpdate >= 80) {
           lastHudUpdate = nowMs;
           setStats(snap);
+          setProgressSongMs(songTimeMs);
           const targetStartMs = loopBounds.enabled ? loopBounds.startMs : 0;
           if (sessionMode === 'playing' && songTimeMs < targetStartMs) {
             const elapsedLead = Math.max(0, songTimeMs - (targetStartMs - leadInInfo.totalMs));
@@ -849,6 +900,9 @@ export function PlayPage({
 
   useEffect(() => {
     return () => {
+      if (judgeClearTimerRef.current !== null) {
+        window.clearTimeout(judgeClearTimerRef.current);
+      }
       void wakeLockRef.current?.release();
       if (simCtxRef.current && simCtxRef.current.state !== 'closed') {
         void simCtxRef.current.close().catch(() => undefined);
@@ -889,6 +943,8 @@ export function PlayPage({
     setCountInBanner({ bar: 1, totalBars: LEAD_IN_MEASURES, beat: 1 });
     recordSavedForRunRef.current = false;
     setIsNewBest(false);
+    setLastJudgeDisplay(null);
+    setProgressSongMs(startMs);
     playStartWallRef.current = performance.now();
     setSessionMode('playing');
   };
@@ -951,49 +1007,119 @@ export function PlayPage({
     );
   }
 
+  const progressPct = Math.max(0, Math.min(100, (progressSongMs / Math.max(1, maxSongMs)) * 100));
+  const judgePulseClass = lastJudgeDisplay ? `judge-pulse-${lastJudgeDisplay.grade}` : '';
+
   return (
     <div className="page-stack">
-      <section className="panel highway-panel">
+      <section className={`panel highway-panel ${judgePulseClass}`}>
         <div className="highway-overlay-hud">
           <div className="hud-overlay-left">
             <strong>{chart?.meta.title ?? '加载示例谱中…'}</strong>
-            <span className="hud-live-sub">{liveNoteLabel}</span>
+            <span className="hud-live-sub">
+              {activeTuningSpec.shortLabel}
+              {capoFret > 0 ? ` · Capo ${capoFret}` : ''} · {liveNoteLabel}
+            </span>
           </div>
-          <div className="hud-scores">
-            <div className="hud-stat">
-              <span>SCORE</span>
-              <strong>{(stats?.score ?? 0).toLocaleString()}</strong>
-            </div>
-            <div className="hud-stat">
-              <span>COMBO</span>
-              <strong>{stats?.combo ?? 0}</strong>
-            </div>
-            <div className="hud-stat">
-              <span>ACC</span>
-              <strong>{(stats?.accuracyPct ?? 100).toFixed(1)}%</strong>
-            </div>
+          <div className="hud-mini-meta">
+            <span className="pill-summary">
+              {sessionMode === 'playing' ? '演奏中' : sessionMode === 'paused' ? '已暂停' : '待机'}
+            </span>
           </div>
         </div>
 
-        <div className="highway-stage">
-          {effectiveEngine === '3d' ? (
-            <canvas
-              key="highway-canvas-3d"
-              ref={canvas3dRef}
-              className="highway-canvas highway-canvas-3d"
-            />
-          ) : (
-            <canvas key="highway-canvas-2d" ref={canvas2dRef} className="highway-canvas" />
-          )}
-          {countInBanner && sessionMode === 'playing' && (
-            <div className="count-in-badge" aria-live="polite">
-              <span>预备小节</span>
-              <strong>
-                {countInBanner.bar} / {countInBanner.totalBars}
-              </strong>
-              <span className="count-in-beat">第 {countInBanner.beat} 拍</span>
+        {/* Song Timeline Progress & Color-Coded Hit Map */}
+        <div className="song-hitmap-bar" aria-label="乐曲进度与命中热力刻度">
+          <div className="hitmap-fill" style={{ width: `${progressPct}%` }} />
+          {(stats?.noteStates ?? []).map((st) => {
+            const leftPct = Math.max(0, Math.min(100, (st.note.startMs / Math.max(1, maxSongMs)) * 100));
+            const tickCls =
+              st.status === 'missed'
+                ? 'grade-miss'
+                : st.status === 'hit'
+                  ? `grade-${st.grade ?? 'good'}`
+                  : 'upcoming';
+            return (
+              <span
+                key={st.note.id}
+                className={`hitmap-tick ${tickCls}`}
+                style={{ left: `${leftPct}%` }}
+              />
+            );
+          })}
+          <span className="hitmap-head" style={{ left: `${progressPct}%` }} />
+        </div>
+
+        <div className="highway-stage-layout">
+          <div className="highway-stage">
+            {effectiveEngine === '3d' ? (
+              <canvas
+                key="highway-canvas-3d"
+                ref={canvas3dRef}
+                className="highway-canvas highway-canvas-3d"
+              />
+            ) : (
+              <canvas key="highway-canvas-2d" ref={canvas2dRef} className="highway-canvas" />
+            )}
+            {countInBanner && sessionMode === 'playing' && (
+              <div className="count-in-badge" aria-live="polite">
+                <span>预备小节</span>
+                <span className="count-in-beat">第 {countInBanner.beat} 拍</span>
+              </div>
+            )}
+          </div>
+
+          {/* Right-Side Live Judgment Callout & Score HUD */}
+          <aside className="play-right-hud" aria-label="实时判定与成绩">
+            <div className="judge-callout-box">
+              {lastJudgeDisplay ? (
+                <div
+                  key={lastJudgeDisplay.id}
+                  className={`judge-callout grade-${lastJudgeDisplay.grade}`}
+                >
+                  <span className="judge-word">{lastJudgeDisplay.grade.toUpperCase()}</span>
+                  <span className="judge-delta">
+                    {lastJudgeDisplay.grade === 'miss'
+                      ? 'MISSED'
+                      : Math.abs(lastJudgeDisplay.deltaMs) < 10
+                        ? 'ON TIME'
+                        : lastJudgeDisplay.deltaMs < 0
+                          ? `FAST ${Math.round(lastJudgeDisplay.deltaMs)}ms`
+                          : `LATE +${Math.round(lastJudgeDisplay.deltaMs)}ms`}
+                  </span>
+                </div>
+              ) : (
+                <div className="judge-callout idle">
+                  <span className="judge-word">READY</span>
+                  <span className="judge-delta">等待拨弦</span>
+                </div>
+              )}
             </div>
-          )}
+
+            <div className="right-hud-stats">
+              <div className="hud-stat">
+                <span>SCORE</span>
+                <strong>{(stats?.score ?? 0).toLocaleString()}</strong>
+              </div>
+              <div className="hud-stat">
+                <span>COMBO</span>
+                <strong key={`cb-${stats?.combo ?? 0}`} className="combo-pop">
+                  {stats?.combo ?? 0}
+                </strong>
+              </div>
+              <div className="hud-stat">
+                <span>ACC</span>
+                <strong>{(stats?.accuracyPct ?? 100).toFixed(1)}%</strong>
+              </div>
+            </div>
+
+            <div className="right-hud-counts">
+              <span className="rc-pill g-perfect">P {stats?.counts.perfect ?? 0}</span>
+              <span className="rc-pill g-great">Gr {stats?.counts.great ?? 0}</span>
+              <span className="rc-pill g-good">Gd {stats?.counts.good ?? 0}</span>
+              <span className="rc-pill g-miss">M {stats?.counts.miss ?? 0}</span>
+            </div>
+          </aside>
         </div>
 
         <div className="highway-transport-bar">
@@ -1087,8 +1213,14 @@ export function PlayPage({
         </div>
       </section>
 
-      {showMixer && (
-        <section className="panel play-hud">
+      <ModalDialog
+        open={showMixer}
+        title="混音与练琴选项"
+        subtitle={`当前调弦：${activeTuningSpec.shortLabel}${capoFret > 0 ? ` · Capo ${capoFret}` : ''}`}
+        onClose={() => setShowMixer(false)}
+        maxWidthPx={760}
+      >
+        <div className="play-hud">
           <div className="play-toolbar">
             {chart && chart.tracks.length > 1 && (
               <label className="control-field">
@@ -1300,8 +1432,8 @@ export function PlayPage({
               <span className="pill-summary">按空格或 1–6 模拟击中音符/和弦</span>
             )}
           </div>
-        </section>
-      )}
+        </div>
+      </ModalDialog>
 
       {errorMsg && <div className="alert-banner">{errorMsg}</div>}
       {webglError && (

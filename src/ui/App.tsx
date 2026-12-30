@@ -6,7 +6,7 @@ import {
   type RawAudioFrame,
 } from '../audio';
 import type { ChartDocument } from '../chart';
-import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
+import { buildGuitarStringSpecs, getTuningPreset } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
 import {
   applyThemeRenderEffect,
@@ -36,6 +36,7 @@ import {
 } from './Icons';
 import { LibraryPage } from './LibraryPage';
 import { PlayPage } from './PlayPage';
+import { PracticeCalendarCard } from './PracticeCalendarCard';
 import { TunerPage } from './TunerPage';
 
 type TabId = 'play' | 'library' | 'tuner' | 'calibration' | 'overview';
@@ -163,7 +164,6 @@ export function App() {
   }
   const frameListenersRef = useRef(new Set<(frame: RawAudioFrame) => void>());
 
-  // Apply theme CSS variables & native Android RenderEffect window backdrop blur
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
@@ -172,7 +172,6 @@ export function App() {
     void applyThemeRenderEffect(settings.theme, settings.glassBlurPx);
   }, [settings.theme, settings.glassBlurPx, settings.glassOpacity]);
 
-  // Keep studio mixer reverb preset & mix in sync globally
   useEffect(() => {
     realGuitarPlayer.setMixOptions({
       reverbPreset: settings.reverbPreset,
@@ -198,6 +197,14 @@ export function App() {
   const totalPracticeMin = useMemo(
     () => Math.round(records.reduce((acc, r) => acc + r.durationSec, 0) / 60),
     [records],
+  );
+  const activeStringSpecs = useMemo(
+    () => buildGuitarStringSpecs(settings.tuningPreset, settings.capoFret, settings.a4Hz),
+    [settings.tuningPreset, settings.capoFret, settings.a4Hz],
+  );
+  const activeTuningSpec = useMemo(
+    () => getTuningPreset(settings.tuningPreset),
+    [settings.tuningPreset],
   );
 
   const handleRecordSaved = useCallback(
@@ -273,7 +280,6 @@ export function App() {
 
   return (
     <div className={`app-root ${immersiveActive ? 'immersive-active' : ''}`}>
-      {/* Ambient aurora backdrop so Frosted Glass & Acrylic panels visibly refract light */}
       <div className="ambient-bg" aria-hidden="true">
         <div className="orb orb-1" />
         <div className="orb orb-2" />
@@ -290,18 +296,21 @@ export function App() {
               <h1>
                 弦律 FretPulse <span className="version">v{APP_VERSION}</span>
               </h1>
-              <p className="subtitle">Blender PBR 3D · 洁净 SF3 混音 · 自适应主题按键</p>
+              <p className="subtitle">
+                {activeTuningSpec.shortLabel}
+                {settings.capoFret > 0 ? ` · Capo ${settings.capoFret}` : ''} · 洁净 SF3 混音 · 柔光 PBR 3D
+              </p>
             </div>
           </div>
           <div className="top-actions">
             <button
               type="button"
               className={`chip-toggle appearance-btn ${appearanceOpen ? 'active' : ''}`}
-              onClick={() => setAppearanceOpen((v) => !v)}
+              onClick={() => setAppearanceOpen(true)}
             >
               <span className="status-led" aria-hidden="true" />
               <IconPalette size={15} />
-              外观与混音
+              设置
             </button>
             <span className="badge badge-offset">
               延迟 {Math.round(settings.calibratedOffsetMs)} ms
@@ -313,210 +322,231 @@ export function App() {
           </div>
         </header>
 
-        {appearanceOpen && !immersiveActive && (
-          <AppearanceDrawer
-            theme={settings.theme}
-            glassBlurPx={settings.glassBlurPx}
-            glassOpacity={settings.glassOpacity}
-            guitarTone={settings.guitarTone}
-            reverbPreset={settings.reverbPreset}
-            reverbMix={settings.reverbMix}
-            metronomeStyle={settings.metronomeStyle}
-            renderEngine={settings.renderEngine}
-            graphicsQuality={settings.graphicsQuality}
-            cameraPreset={settings.cameraPreset}
-            immersivePlay={settings.immersivePlay}
-            onChangeTheme={(theme) => updateSettings({ theme })}
-            onChangeBlur={(glassBlurPx) => updateSettings({ glassBlurPx })}
-            onChangeOpacity={(glassOpacity) => updateSettings({ glassOpacity })}
-            onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
-            onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
-            onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
-            onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
-            onChangeEngine={(renderEngine) => updateSettings({ renderEngine })}
-            onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
-            onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
-            onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
-            onClose={() => setAppearanceOpen(false)}
-          />
-        )}
-
         <main className="main-content">
-          {activeTab === 'play' && (
-            <PlayPage
-              chart={selectedPlayChart}
-              mic={micRef.current}
-              isMicRunning={isMicRunning}
-              calibratedOffsetMs={settings.calibratedOffsetMs}
-              noiseGateRms={settings.noiseGateRms}
-              a4Hz={settings.a4Hz}
-              selectedDeviceId={settings.preferredDeviceId}
-              guitarTone={settings.guitarTone}
-              reverbPreset={settings.reverbPreset}
-              reverbMix={settings.reverbMix}
-              metronomeStyle={settings.metronomeStyle}
-              backingEnabled={settings.backingEnabled}
-              backingVolume={settings.backingVolume}
-              metronomeVolume={settings.metronomeVolume}
-              sfxVolume={settings.sfxVolume}
-              renderEngine={settings.renderEngine}
-              graphicsQuality={settings.graphicsQuality}
-              cameraPreset={settings.cameraPreset}
-              immersivePlay={settings.immersivePlay}
-              theme={settings.theme}
-              onStartMic={handleStartMic}
-              subscribeFrames={subscribeFrames}
-              onBackToLibrary={() => setActiveTab('library')}
-              onGoToCalibration={() => setActiveTab('calibration')}
-              onChartLoaded={(c) => setSelectedPlayChart(c)}
-              onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
-              onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
-              onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
-              onChangeBackingEnabled={(backingEnabled) => updateSettings({ backingEnabled })}
-              onChangeBackingVolume={(backingVolume) => updateSettings({ backingVolume })}
-              onChangeMetronomeVolume={(metronomeVolume) => updateSettings({ metronomeVolume })}
-              onChangeSfxVolume={(sfxVolume) => updateSettings({ sfxVolume })}
-              onChangeRenderEngine={(renderEngine) => updateSettings({ renderEngine })}
-              onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
-              onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
-              onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
-              onPlayingStateChange={setIsPlayingActive}
-              onRecordSaved={handleRecordSaved}
-              errorMsg={micError}
-            />
-          )}
+          <div key={activeTab} className="tab-view-enter">
+            {activeTab === 'play' && (
+              <PlayPage
+                chart={selectedPlayChart}
+                mic={micRef.current}
+                isMicRunning={isMicRunning}
+                calibratedOffsetMs={settings.calibratedOffsetMs}
+                noiseGateRms={settings.noiseGateRms}
+                a4Hz={settings.a4Hz}
+                selectedDeviceId={settings.preferredDeviceId}
+                guitarTone={settings.guitarTone}
+                reverbPreset={settings.reverbPreset}
+                reverbMix={settings.reverbMix}
+                metronomeStyle={settings.metronomeStyle}
+                backingEnabled={settings.backingEnabled}
+                backingVolume={settings.backingVolume}
+                metronomeVolume={settings.metronomeVolume}
+                sfxVolume={settings.sfxVolume}
+                renderEngine={settings.renderEngine}
+                graphicsQuality={settings.graphicsQuality}
+                cameraPreset={settings.cameraPreset}
+                immersivePlay={settings.immersivePlay}
+                tuningPreset={settings.tuningPreset}
+                capoFret={settings.capoFret}
+                theme={settings.theme}
+                onStartMic={handleStartMic}
+                subscribeFrames={subscribeFrames}
+                onBackToLibrary={() => setActiveTab('library')}
+                onGoToCalibration={() => setActiveTab('calibration')}
+                onChartLoaded={(c) => setSelectedPlayChart(c)}
+                onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
+                onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
+                onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
+                onChangeBackingEnabled={(backingEnabled) => updateSettings({ backingEnabled })}
+                onChangeBackingVolume={(backingVolume) => updateSettings({ backingVolume })}
+                onChangeMetronomeVolume={(metronomeVolume) => updateSettings({ metronomeVolume })}
+                onChangeSfxVolume={(sfxVolume) => updateSettings({ sfxVolume })}
+                onChangeRenderEngine={(renderEngine) => updateSettings({ renderEngine })}
+                onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+                onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
+                onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
+                onPlayingStateChange={setIsPlayingActive}
+                onRecordSaved={handleRecordSaved}
+                errorMsg={micError}
+              />
+            )}
 
-          {activeTab === 'library' && (
-            <LibraryPage
-              guitarTone={settings.guitarTone}
-              chartBests={chartBests}
-              onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
-              onSelectPlayChart={(c) => {
-                setSelectedPlayChart(c);
-                setActiveTab('play');
-              }}
-            />
-          )}
+            {activeTab === 'library' && (
+              <LibraryPage
+                guitarTone={settings.guitarTone}
+                chartBests={chartBests}
+                onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+                onSelectPlayChart={(c) => {
+                  setSelectedPlayChart(c);
+                  setActiveTab('play');
+                }}
+              />
+            )}
 
-          {activeTab === 'tuner' && (
-            <TunerPage
-              mic={micRef.current}
-              isMicRunning={isMicRunning}
-              captureMode={captureMode}
-              sampleRate={sampleRate}
-              selectedDeviceId={settings.preferredDeviceId}
-              a4Hz={settings.a4Hz}
-              noiseGateRms={settings.noiseGateRms}
-              guitarTone={settings.guitarTone}
-              onStartMic={handleStartMic}
-              onStopMic={handleStopMic}
-              onChangeDevice={(preferredDeviceId) => updateSettings({ preferredDeviceId })}
-              onChangeA4={(a4Hz) => updateSettings({ a4Hz })}
-              onChangeNoiseGate={(noiseGateRms) => updateSettings({ noiseGateRms })}
-              onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
-              subscribeFrames={subscribeFrames}
-              errorMsg={micError}
-            />
-          )}
+            {activeTab === 'tuner' && (
+              <TunerPage
+                mic={micRef.current}
+                isMicRunning={isMicRunning}
+                captureMode={captureMode}
+                sampleRate={sampleRate}
+                selectedDeviceId={settings.preferredDeviceId}
+                a4Hz={settings.a4Hz}
+                noiseGateRms={settings.noiseGateRms}
+                guitarTone={settings.guitarTone}
+                tuningPreset={settings.tuningPreset}
+                capoFret={settings.capoFret}
+                onStartMic={handleStartMic}
+                onStopMic={handleStopMic}
+                onChangeDevice={(preferredDeviceId) => updateSettings({ preferredDeviceId })}
+                onChangeA4={(a4Hz) => updateSettings({ a4Hz })}
+                onChangeNoiseGate={(noiseGateRms) => updateSettings({ noiseGateRms })}
+                onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+                subscribeFrames={subscribeFrames}
+                errorMsg={micError}
+              />
+            )}
 
-          {activeTab === 'calibration' && (
-            <CalibrationPanel
-              mic={micRef.current}
-              isMicRunning={isMicRunning}
-              savedOffsetMs={settings.calibratedOffsetMs}
-              noiseGateRms={settings.noiseGateRms}
-              selectedDeviceId={settings.preferredDeviceId}
-              onStartMic={handleStartMic}
-              onSaveOffsetMs={(calibratedOffsetMs) => updateSettings({ calibratedOffsetMs })}
-              subscribeFrames={subscribeFrames}
-              errorMsg={micError}
-            />
-          )}
+            {activeTab === 'calibration' && (
+              <CalibrationPanel
+                mic={micRef.current}
+                isMicRunning={isMicRunning}
+                savedOffsetMs={settings.calibratedOffsetMs}
+                noiseGateRms={settings.noiseGateRms}
+                selectedDeviceId={settings.preferredDeviceId}
+                onStartMic={handleStartMic}
+                onSaveOffsetMs={(calibratedOffsetMs) => updateSettings({ calibratedOffsetMs })}
+                subscribeFrames={subscribeFrames}
+                errorMsg={micError}
+              />
+            )}
 
-          {activeTab === 'overview' && (
-            <div className="page-stack">
-              <section className="panel">
-                <div className="panel-header">
-                  <h2>练琴成绩档案（IndexedDB 本地保存）</h2>
-                  <div className="chart-actions">
-                    <span className="pill-summary">
-                      共 {records.length} 次 · 累计 {totalPracticeMin} 分钟
-                    </span>
-                    {records.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn-secondary btn-danger-outline"
-                        onClick={() => void clearPracticeRecords().then(refreshRecords)}
-                      >
-                        <IconTrash size={14} />
-                        清空档案
-                      </button>
-                    )}
+            {activeTab === 'overview' && (
+              <div className="page-stack">
+                <PracticeCalendarCard
+                  records={records}
+                  dailyGoalMin={settings.dailyGoalMin}
+                  onChangeDailyGoalMin={(dailyGoalMin) => updateSettings({ dailyGoalMin })}
+                />
+
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2>练琴成绩档案（IndexedDB 本地保存）</h2>
+                    <div className="chart-actions">
+                      <span className="pill-summary">
+                        共 {records.length} 次 · 累计 {totalPracticeMin} 分钟
+                      </span>
+                      {records.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-danger-outline"
+                          onClick={() => void clearPracticeRecords().then(refreshRecords)}
+                        >
+                          <IconTrash size={14} />
+                          清空档案
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {chartBests.length === 0 ? (
-                  <p className="empty-hint">还没有演奏记录，去「演奏」页完成一首曲目吧。</p>
-                ) : (
-                  <div className="records-list">
-                    {chartBests.map((b) => (
-                      <div key={b.chartTitle} className="saved-card">
-                        <div>
-                          <strong>{b.chartTitle}</strong>
-                          <div className="saved-meta">
-                            <span>最高分 {b.bestScore.toLocaleString()}</span>
-                            <span>最佳准确率 {b.bestAccuracyPct.toFixed(1)}%</span>
-                            <span>最大连击 {b.bestCombo}</span>
-                            <span>练习 {b.playCount} 次</span>
+                  {chartBests.length === 0 ? (
+                    <p className="empty-hint">还没有演奏记录，去「演奏」页完成一首曲目吧。</p>
+                  ) : (
+                    <div className="records-list">
+                      {chartBests.map((b) => (
+                        <div key={b.chartTitle} className="saved-card">
+                          <div>
+                            <strong>{b.chartTitle}</strong>
+                            <div className="saved-meta">
+                              <span>最高分 {b.bestScore.toLocaleString()}</span>
+                              <span>最佳准确率 {b.bestAccuracyPct.toFixed(1)}%</span>
+                              <span>最大连击 {b.bestCombo}</span>
+                              <span>练习 {b.playCount} 次</span>
+                            </div>
                           </div>
                         </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2>设备能力自检</h2>
+                    <span className="pill-summary">
+                      {passedCount} / {capabilities.length} 项通过
+                    </span>
+                  </div>
+                  <div className="capability-grid">
+                    {capabilities.map((cap) => (
+                      <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
+                        <div className="cap-row">
+                          <span className="cap-name">{cap.label}</span>
+                          <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
+                            {cap.ok ? 'OK' : 'WARN'}
+                          </span>
+                        </div>
+                        <p className="cap-detail">{cap.detail}</p>
                       </div>
                     ))}
                   </div>
-                )}
-              </section>
+                </section>
 
-              <section className="panel">
-                <div className="panel-header">
-                  <h2>设备能力自检</h2>
-                  <span className="pill-summary">
-                    {passedCount} / {capabilities.length} 项通过
-                  </span>
-                </div>
-                <div className="capability-grid">
-                  {capabilities.map((cap) => (
-                    <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
-                      <div className="cap-row">
-                        <span className="cap-name">{cap.label}</span>
-                        <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
-                          {cap.ok ? 'OK' : 'WARN'}
-                        </span>
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2>
+                      当前调弦参考 · {activeTuningSpec.shortLabel}
+                      {settings.capoFret > 0 ? ` · Capo ${settings.capoFret}` : ''}
+                    </h2>
+                    <span className="pill-summary">A4 = {settings.a4Hz} Hz</span>
+                  </div>
+                  <div className="tuning-strip">
+                    {activeStringSpecs.map((s) => (
+                      <div key={s.stringNumber} className="string-chip">
+                        <span className="string-idx">{s.label}</span>
+                        <span className="string-note">{s.noteName}</span>
+                        <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
                       </div>
-                      <p className="cap-detail">{cap.detail}</p>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header">
-                  <h2>标准调弦参考（EADGBE）</h2>
-                  <span className="pill-summary">A4 = {settings.a4Hz} Hz</span>
-                </div>
-                <div className="tuning-strip">
-                  {STANDARD_STRING_SPECS.map((s) => (
-                    <div key={s.stringNumber} className="string-chip">
-                      <span className="string-idx">{s.label}</span>
-                      <span className="string-note">{s.noteName}</span>
-                      <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </div>
-          )}
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+          </div>
         </main>
       </div>
+
+      {/* Secondary Modal Dialog for Theme / Studio Audio / Tuning / Goal Settings */}
+      <AppearanceDrawer
+        open={appearanceOpen}
+        theme={settings.theme}
+        glassBlurPx={settings.glassBlurPx}
+        glassOpacity={settings.glassOpacity}
+        guitarTone={settings.guitarTone}
+        reverbPreset={settings.reverbPreset}
+        reverbMix={settings.reverbMix}
+        metronomeStyle={settings.metronomeStyle}
+        renderEngine={settings.renderEngine}
+        graphicsQuality={settings.graphicsQuality}
+        cameraPreset={settings.cameraPreset}
+        immersivePlay={settings.immersivePlay}
+        tuningPreset={settings.tuningPreset}
+        capoFret={settings.capoFret}
+        dailyGoalMin={settings.dailyGoalMin}
+        onChangeTheme={(theme) => updateSettings({ theme })}
+        onChangeBlur={(glassBlurPx) => updateSettings({ glassBlurPx })}
+        onChangeOpacity={(glassOpacity) => updateSettings({ glassOpacity })}
+        onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+        onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
+        onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
+        onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
+        onChangeEngine={(renderEngine) => updateSettings({ renderEngine })}
+        onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+        onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
+        onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
+        onChangeTuningPreset={(tuningPreset) => updateSettings({ tuningPreset })}
+        onChangeCapoFret={(capoFret) => updateSettings({ capoFret })}
+        onChangeDailyGoalMin={(dailyGoalMin) => updateSettings({ dailyGoalMin })}
+        onClose={() => setAppearanceOpen(false)}
+      />
 
       {/* Unified Floating Elliptical Capsule Dock (Desktop & Mobile) with crisp SVG Icons */}
       <nav className="pill-dock" role="tablist" aria-label="页面切换导航">

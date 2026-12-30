@@ -1,6 +1,7 @@
 import { DEFAULT_OFFSET_MS_ANDROID, DEFAULT_OFFSET_MS_DESKTOP } from '../audio/micCapture';
 import type { ReverbPresetId } from '../audio/guitarMixerBus';
 import type { GuitarToneId } from '../audio/realGuitarPlayer';
+import type { TuningPresetId } from '../dsp/musicTheory';
 import type { MetronomeStyle } from '../game/metronomeScheduler';
 import type { CameraAnglePreset } from '../render/highway3dRenderer';
 
@@ -26,6 +27,9 @@ export const STORAGE_KEYS = {
   graphicsQuality: 'fretpulse.graphicsQuality',
   cameraPreset: 'fretpulse.cameraPreset',
   immersivePlay: 'fretpulse.immersivePlay',
+  tuningPreset: 'fretpulse.tuningPreset',
+  capoFret: 'fretpulse.capoFret',
+  dailyGoalMin: 'fretpulse.dailyGoalMin',
   theme: 'fretpulse.theme',
   glassBlurPx: 'fretpulse.glassBlurPx',
   glassOpacity: 'fretpulse.glassOpacity',
@@ -48,6 +52,9 @@ export interface UserAudioSettings {
   graphicsQuality: GraphicsQuality;
   cameraPreset: CameraAnglePreset;
   immersivePlay: boolean;
+  tuningPreset: TuningPresetId;
+  capoFret: number;
+  dailyGoalMin: number;
   theme: ThemeId;
   glassBlurPx: number;
   glassOpacity: number;
@@ -94,6 +101,9 @@ function defaultSettings(): UserAudioSettings {
     graphicsQuality: 'high',
     cameraPreset: 'standard',
     immersivePlay: true,
+    tuningPreset: 'standard',
+    capoFret: 0,
+    dailyGoalMin: 20,
     theme: 'frosted',
     glassBlurPx: 18,
     glassOpacity: 0.68,
@@ -146,6 +156,13 @@ export function loadAudioSettings(): UserAudioSettings {
       : defaults.cameraPreset;
 
   const rawImmersive = storage.getItem(STORAGE_KEYS.immersivePlay);
+  const rawTuning = storage.getItem(STORAGE_KEYS.tuningPreset);
+  const tuningPreset: TuningPresetId =
+    rawTuning === 'standard' || rawTuning === 'drop_d' || rawTuning === 'eb_standard'
+      ? rawTuning
+      : defaults.tuningPreset;
+  const rawCapo = storage.getItem(STORAGE_KEYS.capoFret);
+  const rawGoal = storage.getItem(STORAGE_KEYS.dailyGoalMin);
 
   const rawTheme = storage.getItem(STORAGE_KEYS.theme);
   const theme: ThemeId =
@@ -173,6 +190,9 @@ export function loadAudioSettings(): UserAudioSettings {
     graphicsQuality,
     cameraPreset,
     immersivePlay: rawImmersive === null ? defaults.immersivePlay : rawImmersive === '1',
+    tuningPreset,
+    capoFret: rawCapo !== null ? Math.round(clamp(Number(rawCapo), 0, 7, defaults.capoFret)) : defaults.capoFret,
+    dailyGoalMin: rawGoal !== null ? Math.round(clamp(Number(rawGoal), 5, 180, defaults.dailyGoalMin)) : defaults.dailyGoalMin,
     theme,
     glassBlurPx: rawBlur !== null ? clamp(Number(rawBlur), 4, 32, defaults.glassBlurPx) : defaults.glassBlurPx,
     glassOpacity: rawOpacity !== null ? clamp(Number(rawOpacity), 0.35, 0.92, defaults.glassOpacity) : defaults.glassOpacity,
@@ -203,6 +223,9 @@ export function saveAudioSettings(partial: Partial<UserAudioSettings>): UserAudi
     storage.setItem(STORAGE_KEYS.graphicsQuality, next.graphicsQuality);
     storage.setItem(STORAGE_KEYS.cameraPreset, next.cameraPreset);
     storage.setItem(STORAGE_KEYS.immersivePlay, next.immersivePlay ? '1' : '0');
+    storage.setItem(STORAGE_KEYS.tuningPreset, next.tuningPreset);
+    storage.setItem(STORAGE_KEYS.capoFret, String(Math.round(next.capoFret)));
+    storage.setItem(STORAGE_KEYS.dailyGoalMin, String(Math.round(next.dailyGoalMin)));
     storage.setItem(STORAGE_KEYS.theme, next.theme);
     storage.setItem(STORAGE_KEYS.glassBlurPx, String(next.glassBlurPx));
     storage.setItem(STORAGE_KEYS.glassOpacity, String(next.glassOpacity));

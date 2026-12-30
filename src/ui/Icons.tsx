@@ -265,3 +265,36 @@ export function IconExternal(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconX(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </Svg>
+  );
+}
+
+export function IconCalendar(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="4" width="18" height="17" rx="2.5" />
+      <path d="M16 2v4M8 2v4M3 9h18" />
+    </Svg>
+  );
+}
+
+export function IconFlame(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 2.5c2 3 5.5 5.4 5.5 10a5.5 5.5 0 0 1-11 0c0-2.3 1-4.1 2.2-5.4.1 1.6.9 2.7 1.8 3.2.2-2.8.8-5.4 1.5-7.8Z" />
+    </Svg>
+  );
+}
+
+export function IconTuning(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 3v8a3 3 0 0 0 6 0V3M12 14v7M9 21h6" />
+    </Svg>
+  );
+}

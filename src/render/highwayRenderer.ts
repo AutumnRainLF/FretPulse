@@ -154,7 +154,7 @@ export function renderHighway(params: HighwayRenderParams): void {
       ctx.stroke();
 
       ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
-      const mLabel = m.measureIndex < 0 ? `预备${m.measureIndex + 5}` : `M${m.measureIndex + 1}`;
+      const mLabel = m.measureIndex < 0 ? '预备' : `M${m.measureIndex + 1}`;
       ctx.fillText(mLabel, x + 4, padTop - 10);
     }
 

@@ -2426,3 +2426,576 @@ body {
     font-size: 16px;
   }
 }
+
+
+/* ============================================================================
+   V5: Dynamic Micro-Interactions, Secondary Modals, Right-Side Judge HUD,
+       Song Hit-Map Progress Bar & 4-Week Practice Heatmap Calendar
+   ============================================================================ */
+
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes judgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(8px);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.12) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes comboBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.24); }
+  100% { transform: scale(1); }
+}
+
+@keyframes hitPulseGlow {
+  0% { box-shadow: var(--panel-shadow), 0 0 0 0 var(--pulse-color, rgba(52, 211, 153, 0.35)); }
+  45% { box-shadow: var(--panel-shadow), 0 0 28px 2px var(--pulse-color, rgba(52, 211, 153, 0.35)); }
+  100% { box-shadow: var(--panel-shadow), 0 0 0 0 transparent; }
+}
+
+.tab-view-enter {
+  animation: pageEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.panel {
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 0.25s ease,
+    box-shadow 0.24s ease,
+    border-color 0.22s ease;
+}
+
+.panel:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--panel-border));
+}
+
+.saved-card,
+.cap-card,
+.tuner-string-card,
+.theme-card,
+.stat-chip,
+.hud-stat {
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    background 0.18s ease;
+}
+
+.saved-card:hover,
+.cap-card:hover,
+.tuner-string-card:hover,
+.theme-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--panel-border));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+/* Primary button diagonal light-sheen sweep */
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.34) 48%,
+    transparent 74%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-primary:hover::after {
+  transform: translateX(120%);
+}
+
+.btn-primary:active,
+.btn-secondary:active,
+.chip-toggle:active,
+.tone-btn:active {
+  transform: scale(0.95) translateY(1px);
+}
+
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.chip-toggle:focus-visible,
+.pill-dock-btn:focus-visible,
+.theme-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Judgment pulse glow on highway panel border */
+.highway-panel.judge-pulse-perfect {
+  --pulse-color: rgba(52, 211, 153, 0.42);
+  border-color: rgba(52, 211, 153, 0.65);
+  animation: hitPulseGlow 0.45s ease-out;
+}
+.highway-panel.judge-pulse-great {
+  --pulse-color: rgba(56, 189, 248, 0.38);
+  border-color: rgba(56, 189, 248, 0.6);
+  animation: hitPulseGlow 0.4s ease-out;
+}
+.highway-panel.judge-pulse-good {
+  --pulse-color: rgba(245, 158, 11, 0.36);
+  border-color: rgba(245, 158, 11, 0.58);
+  animation: hitPulseGlow 0.4s ease-out;
+}
+.highway-panel.judge-pulse-miss {
+  --pulse-color: rgba(248, 113, 113, 0.38);
+  border-color: rgba(248, 113, 113, 0.6);
+  animation: hitPulseGlow 0.42s ease-out;
+}
+
+/* Secondary Modal Popup Dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 9, 18, 0.64);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: modalFadeIn 0.2s ease-out both;
+}
+
+.modal-dialog {
+  width: 100%;
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  animation: modalPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.modal-subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.modal-close-btn {
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+
+.modal-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-section-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.capo-chip {
+  min-width: 30px;
+  padding: 5px 8px;
+}
+
+/* Song Timeline Progress & Hit-Map Bar */
+.song-hitmap-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid var(--panel-border);
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.hitmap-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.28), rgba(56, 189, 248, 0.52));
+  transition: width 0.08s linear;
+}
+
+.hitmap-tick {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+}
+
+.hitmap-tick.upcoming { background: rgba(148, 163, 184, 0.3); }
+.hitmap-tick.grade-perfect { background: #34d399; }
+.hitmap-tick.grade-great { background: #38bdf8; }
+.hitmap-tick.grade-good { background: #f59e0b; }
+.hitmap-tick.grade-miss { background: #f87171; }
+
+.hitmap-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 999px;
+  background: #f8fafc;
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px rgba(248, 250, 252, 0.75);
+}
+
+/* Right-Side Live Judgment & Score HUD */
+.highway-stage-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.play-right-hud {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 12px;
+  border-radius: 14px;
+  background: rgba(8, 14, 24, 0.62);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.judge-callout-box {
+  min-height: 82px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 8px 6px;
+  text-align: center;
+}
+
+.judge-callout {
+  display: grid;
+  gap: 3px;
+  animation: judgePop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.judge-callout.idle {
+  animation: none;
+  opacity: 0.65;
+}
+
+.judge-word {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
+}
+
+.judge-delta {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.judge-callout.grade-perfect .judge-word {
+  color: #34d399;
+  text-shadow: 0 0 14px rgba(52, 211, 153, 0.55);
+}
+.judge-callout.grade-great .judge-word {
+  color: #38bdf8;
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
+}
+.judge-callout.grade-good .judge-word {
+  color: #f59e0b;
+  text-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+.judge-callout.grade-miss .judge-word {
+  color: #f87171;
+  text-shadow: 0 0 12px rgba(248, 113, 113, 0.48);
+}
+
+.right-hud-stats {
+  display: grid;
+  gap: 8px;
+}
+
+.right-hud-stats .hud-stat {
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.combo-pop {
+  display: inline-block;
+  animation: comboBump 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.right-hud-counts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.rc-pill {
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  padding: 4px 6px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .highway-stage-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .play-right-hud {
+    position: absolute;
+    top: 10px;
+    right: 8px;
+    bottom: 10px;
+    width: 112px;
+    padding: 8px 6px;
+    gap: 6px;
+    background: rgba(7, 13, 24, 0.58);
+    border-color: rgba(148, 197, 255, 0.26);
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .judge-callout-box {
+    min-height: 54px;
+    padding: 4px;
+  }
+
+  .judge-word {
+    font-size: 15px;
+  }
+
+  .judge-delta {
+    font-size: 10px;
+  }
+
+  .right-hud-stats .hud-stat {
+    padding: 4px 6px;
+  }
+
+  .right-hud-stats .hud-stat strong {
+    font-size: 14px;
+  }
+
+  .rc-pill {
+    font-size: 10px;
+    padding: 2px 4px;
+  }
+}
+
+/* Practice Calendar Heatmap & Daily Goal */
+.panel-title-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.streak-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.streak-pill.active {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.goal-block {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.goal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.goal-head strong {
+  color: var(--text);
+}
+
+.goal-pct {
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-done-badge {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ok);
+  background: var(--ok-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.goal-progress-track {
+  height: 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--panel-border);
+  overflow: hidden;
+}
+
+.goal-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--accent), var(--ok));
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.goal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.goal-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+
+.heatmap-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.heatmap-cell {
+  border-radius: 8px;
+  aspect-ratio: 1.5;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.heatmap-cell:hover {
+  transform: scale(1.06);
+  border-color: var(--accent);
+}
+
+.heatmap-day {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(226, 232, 240, 0.72);
+}
+
+.heatmap-cell.lvl-0, .heatmap-swatch.lvl-0 { background: rgba(30, 41, 59, 0.55); }
+.heatmap-cell.lvl-1, .heatmap-swatch.lvl-1 { background: rgba(52, 211, 153, 0.24); }
+.heatmap-cell.lvl-2, .heatmap-swatch.lvl-2 { background: rgba(52, 211, 153, 0.44); }
+.heatmap-cell.lvl-3, .heatmap-swatch.lvl-3 { background: rgba(52, 211, 153, 0.68); }
+.heatmap-cell.lvl-4, .heatmap-swatch.lvl-4 { background: rgba(16, 185, 129, 0.92); }
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.heatmap-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-view-enter,
+  .modal-backdrop,
+  .modal-dialog,
+  .judge-callout,
+  .combo-pop,
+  .highway-panel,
+  .btn-primary::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

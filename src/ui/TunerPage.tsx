@@ -10,10 +10,11 @@ import {
   type RawAudioFrame,
 } from '../audio';
 import {
-  STANDARD_STRING_SPECS,
+  buildGuitarStringSpecs,
   centsBetween,
   findNearestGuitarString,
-  midiToFreq,
+  getTuningPreset,
+  type TuningPresetId,
 } from '../dsp/musicTheory';
 import { AdaptiveNoiseGate, dbFsToRms, rmsToDbFs } from '../dsp/preprocess';
 import { GuitarPitchDetector } from '../dsp/pitchDetector';
@@ -30,6 +31,8 @@ export interface TunerPageProps {
   a4Hz: number;
   noiseGateRms: number;
   guitarTone: GuitarToneId;
+  tuningPreset: TuningPresetId;
+  capoFret: number;
   onStartMic: (deviceId?: string | null) => Promise<void>;
   onStopMic: () => Promise<void>;
   onChangeDevice: (deviceId: string | null) => void;
@@ -51,6 +54,8 @@ export function TunerPage({
   a4Hz,
   noiseGateRms,
   guitarTone,
+  tuningPreset,
+  capoFret,
   onStartMic,
   onStopMic,
   onChangeDevice,
@@ -74,11 +79,13 @@ export function TunerPage({
   const gateRef = useRef<AdaptiveNoiseGate | null>(null);
   const refAudioCtxRef = useRef<AudioContext | null>(null);
   const lastUiPushRef = useRef(0);
+  const activeStrings = buildGuitarStringSpecs(tuningPreset, capoFret, a4Hz);
+  const activeTuningSpec = getTuningPreset(tuningPreset);
   const lockedStringRef = useRef<number | null>(lockedStringNum);
-  const a4Ref = useRef(a4Hz);
+  const stringsRef = useRef(activeStrings);
 
   lockedStringRef.current = lockedStringNum;
-  a4Ref.current = a4Hz;
+  stringsRef.current = activeStrings;
 
   if (!detectorRef.current) {
     detectorRef.current = new GuitarPitchDetector({
@@ -155,10 +162,7 @@ export function TunerPage({
         return;
       }
 
-      const specs = STANDARD_STRING_SPECS.map((s) => ({
-        ...s,
-        freqHz: midiToFreq(s.midi, a4Ref.current),
-      }));
+      const specs = stringsRef.current;
 
       const locked = lockedStringRef.current;
       let target: GuitarStringSpec;
@@ -363,14 +367,17 @@ export function TunerPage({
 
       <section className="panel">
         <div className="panel-header">
-          <h2>6 弦标准调弦（EADGBE）</h2>
+          <h2>
+            6 弦调弦 · {activeTuningSpec.shortLabel}
+            {capoFret > 0 ? ` · Capo ${capoFret}` : ''}
+          </h2>
           <span className="pill-summary">
             {lockedStringNum ? `已锁定 ${lockedStringNum} 弦` : '自动识别最近琴弦'}
           </span>
         </div>
         <div className="string-grid">
-          {STANDARD_STRING_SPECS.map((s) => {
-            const targetFreq = midiToFreq(s.midi, a4Hz);
+          {activeStrings.map((s) => {
+            const targetFreq = s.freqHz;
             const isLocked = lockedStringNum === s.stringNumber;
             const isActive = activeString?.stringNumber === s.stringNumber;
             const isTuned = isActive && inTune;
