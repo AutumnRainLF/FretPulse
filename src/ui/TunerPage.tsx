@@ -203,7 +203,7 @@ export function TunerPage({
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    await realGuitarPlayer.ensureLoaded(ctx);
+    await realGuitarPlayer.prepareTone(ctx, guitarTone, false);
     realGuitarPlayer.scheduleNote(ctx, midi, {
       tone: guitarTone,
       durationSec: 1.5,

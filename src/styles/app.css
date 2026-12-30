@@ -2305,9 +2305,49 @@ body {
   pointer-events: none;
 }
 
+.app-root.immersive-active .highway-canvas,
 .app-root.immersive-active .highway-canvas-3d {
   height: 540px;
   transition: height 0.28s ease;
+}
+
+.highway-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.count-in-badge {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: rgba(10, 18, 32, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e2f2fe;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36);
+}
+
+.count-in-badge strong {
+  color: var(--accent);
+  font-size: 15px;
+}
+
+.count-in-beat {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .app-root.immersive-active .pill-dock {
@@ -2323,6 +2363,7 @@ body {
 }
 
 @media (max-width: 768px) {
+  .app-root.immersive-active .highway-canvas,
   .app-root.immersive-active .highway-canvas-3d {
     height: min(68vh, 620px);
   }

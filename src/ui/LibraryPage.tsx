@@ -220,8 +220,9 @@ export function LibraryPage({
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    await realGuitarPlayer.ensureLoaded(ctx);
+    await realGuitarPlayer.prepareTone(ctx, guitarTone, false);
 
+    // Compute start time strictly AFTER async SF3 decoding finishes so notes never land in the past
     const startAtSec = ctx.currentTime + 0.15;
     const maxPreviewMs = 16000;
     const scaledTotalMs = Math.min(maxPreviewMs, scaleMsBySpeed(getTotalDurationMs(track.notes), speed));

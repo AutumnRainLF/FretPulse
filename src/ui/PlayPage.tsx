@@ -17,7 +17,7 @@ import {
   type ChordChartNote,
   type GuitarStringNumber,
 } from '../chart';
-import { GuitarChordDetector } from '../dsp/chordDetector';
+import { CORE_CHORD_NAMES, GuitarChordDetector } from '../dsp/chordDetector';
 import { findNearestGuitarString, midiToFreq } from '../dsp/musicTheory';
 import { PluckOnsetDetector } from '../dsp/onsetDetector';
 import { GuitarPitchDetector } from '../dsp/pitchDetector';
@@ -110,6 +110,8 @@ export interface PlayPageProps {
 type SessionMode = 'idle' | 'playing' | 'paused' | 'result';
 type PracticeFilter = 'all' | 'single' | 'chord';
 
+const LEAD_IN_MEASURES = 4;
+
 function computeRank(accuracyPct: number): 'S' | 'A' | 'B' | 'C' | 'D' {
   if (accuracyPct >= 95) return 'S';
   if (accuracyPct >= 88) return 'A';
@@ -178,6 +180,11 @@ export function PlayPage({
   const [stats, setStats] = useState<GameStatsSnapshot | null>(null);
   const [isNewBest, setIsNewBest] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const [countInBanner, setCountInBanner] = useState<{
+    bar: number;
+    totalBars: number;
+    beat: number;
+  } | null>(null);
 
   const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
   const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
@@ -246,6 +253,39 @@ export function PlayPage({
     return buildMeasureTimeline(chart.ppq, chart.tempoMap, chart.timeSignatures, totalMeasures);
   }, [chart, totalMeasures]);
 
+  const leadInInfo = useMemo(() => {
+    const firstBpm = chart?.tempoMap[0]?.bpm ?? 100;
+    const firstTs = chart?.timeSignatures[0] ?? { tick: 0, numerator: 4, denominator: 4 };
+    const beatsPerBar = Math.max(1, firstTs.numerator);
+    const beatMs = (60000 / Math.max(20, firstBpm)) * (4 / Math.max(1, firstTs.denominator));
+    const measureMs = beatsPerBar * beatMs;
+    return {
+      beatsPerBar,
+      beatMs,
+      measureMs,
+      totalMs: LEAD_IN_MEASURES * measureMs,
+    };
+  }, [chart]);
+
+  const displayMeasures = useMemo(() => {
+    if (!chart) return measures;
+    const firstTs = chart.timeSignatures[0] ?? { tick: 0, numerator: 4, denominator: 4 };
+    const measureTicks = Math.round(chart.ppq * leadInInfo.beatsPerBar * (4 / Math.max(1, firstTs.denominator)));
+    const leadInBars = Array.from({ length: LEAD_IN_MEASURES }, (_, i) => {
+      const idx = -LEAD_IN_MEASURES + i; // -4, -3, -2, -1
+      return {
+        measureIndex: idx,
+        startTick: idx * measureTicks,
+        endTick: (idx + 1) * measureTicks,
+        startMs: idx * leadInInfo.measureMs,
+        endMs: (idx + 1) * leadInInfo.measureMs,
+        numerator: firstTs.numerator,
+        denominator: firstTs.denominator,
+      };
+    });
+    return [...leadInBars, ...measures];
+  }, [chart, measures, leadInInfo]);
+
   const maxSongMs = useMemo(() => {
     if (filteredNotes.length === 0) return 4000;
     return Math.max(...filteredNotes.map((n) => n.startMs + n.durationMs)) + 1200;
@@ -288,7 +328,13 @@ export function PlayPage({
     }
     engineRef.current = new RhythmJudgeEngine(filteredNotes, judgePreset, waitMode);
     metronomeRef.current.setBeats(
-      buildBeatGrid(chart.ppq, chart.tempoMap, chart.timeSignatures, maxSongMs),
+      buildBeatGrid(
+        chart.ppq,
+        chart.tempoMap,
+        chart.timeSignatures,
+        maxSongMs,
+        LEAD_IN_MEASURES,
+      ),
     );
     metronomeRef.current.setEnabled(metronomeOn);
     backingRef.current.setNotes(filteredNotes);
@@ -352,16 +398,26 @@ export function PlayPage({
         fftSize: 4096,
         a4Hz,
         minRms: noiseGateRms,
-        evalHop: 1024,
+        evalHop: 512,
       });
     } else {
       chordDetectorRef.current.setA4Hz(a4Hz);
       chordDetectorRef.current.setMinRms(noiseGateRms);
     }
     if (!gateRef.current) {
-      gateRef.current = new AdaptiveNoiseGate({ minGateRms: noiseGateRms });
+      gateRef.current = new AdaptiveNoiseGate({ minGateRms: noiseGateRms, noiseMultiplier: 2.2 });
     }
   }, [a4Hz, noiseGateRms]);
+
+  // Dynamically merge chart-specific chord symbols with core templates so imported chords always match
+  useEffect(() => {
+    const detector = chordDetectorRef.current;
+    if (!detector) return;
+    const chartChords = filteredNotes
+      .filter((n): n is ChordChartNote => n.kind === 'chord')
+      .map((n) => n.chordName);
+    detector.setChordNames([...CORE_CHORD_NAMES, ...chartChords]);
+  }, [filteredNotes]);
 
   // Mount / dispose Three.js 3D renderer cleanly when switching 3D/2D or exiting result screen.
   useEffect(() => {
@@ -482,7 +538,7 @@ export function PlayPage({
       const gateRes = gate.evaluate(frame.rms);
       pitchDetector.setMinRms(gateRes.thresholdRms);
       onsetDetector.setMinRms(gateRes.thresholdRms);
-      chordDetector.setMinRms(gateRes.thresholdRms);
+      chordDetector.setMinRms(Math.min(gateRes.thresholdRms, Math.max(noiseGateRms * 1.6, 0.012)));
 
       const onset = gateRes.isSilent
         ? null
@@ -490,7 +546,13 @@ export function PlayPage({
       const pitch = gateRes.isSilent
         ? null
         : pitchDetector.detect(frame.samples, frame.sampleRate, frame.rms);
-      const chord = chordDetector.pushFrame(frame.samples, 512, frame.sampleRate, frame.rms);
+      const chord = chordDetector.pushFrame(
+        frame.samples,
+        512,
+        frame.sampleRate,
+        frame.rms,
+        Boolean(onset),
+      );
 
       if (pitch) {
         const nearest = findNearestGuitarString(pitch.freqHz);
@@ -693,7 +755,7 @@ export function PlayPage({
             speed,
             lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
             noteStates: snap.noteStates,
-            measures,
+            measures: displayMeasures,
             loopBounds,
             livePitchString: livePitchRef.current.string,
             activeTargetNoteId: frozenRef.current.activeId,
@@ -721,7 +783,7 @@ export function PlayPage({
               speed,
               lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
               noteStates: snap.noteStates,
-              measures,
+              measures: displayMeasures,
               loopBounds,
               livePitchString: livePitchRef.current.string,
               livePitchNoteName: livePitchRef.current.noteName,
@@ -736,6 +798,22 @@ export function PlayPage({
         if (nowMs - lastHudUpdate >= 80) {
           lastHudUpdate = nowMs;
           setStats(snap);
+          const targetStartMs = loopBounds.enabled ? loopBounds.startMs : 0;
+          if (sessionMode === 'playing' && songTimeMs < targetStartMs) {
+            const elapsedLead = Math.max(0, songTimeMs - (targetStartMs - leadInInfo.totalMs));
+            const bar = Math.min(
+              LEAD_IN_MEASURES,
+              Math.floor(elapsedLead / Math.max(1, leadInInfo.measureMs)) + 1,
+            );
+            const inBarMs = elapsedLead % Math.max(1, leadInInfo.measureMs);
+            const beat = Math.min(
+              leadInInfo.beatsPerBar,
+              Math.floor(inBarMs / Math.max(1, leadInInfo.beatMs)) + 1,
+            );
+            setCountInBanner({ bar, totalBars: LEAD_IN_MEASURES, beat });
+          } else {
+            setCountInBanner(null);
+          }
         }
       }
 
@@ -749,7 +827,8 @@ export function PlayPage({
     sessionMode,
     speed,
     viewMode,
-    measures,
+    displayMeasures,
+    leadInInfo,
     loopBounds,
     maxSongMs,
     effectiveEngine,
@@ -786,11 +865,13 @@ export function PlayPage({
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    if (backingEnabled) {
-      void realGuitarPlayer.ensureLoaded(ctx);
+    if (backingEnabled || metronomeStyle === 'drums') {
+      await realGuitarPlayer.prepareTone(ctx, guitarTone, metronomeStyle === 'drums');
     }
 
-    const startMs = loopBounds.enabled ? loopBounds.startMs : 0;
+    const startMs = loopBounds.enabled
+      ? loopBounds.startMs - leadInInfo.totalMs
+      : -leadInInfo.totalMs;
     engineRef.current.resetAll();
     if (loopBounds.enabled) {
       engineRef.current.resetRange(loopBounds.startMs, loopBounds.endMs);
@@ -805,6 +886,7 @@ export function PlayPage({
     chordDetectorRef.current?.reset();
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
+    setCountInBanner({ bar: 1, totalBars: LEAD_IN_MEASURES, beat: 1 });
     recordSavedForRunRef.current = false;
     setIsNewBest(false);
     playStartWallRef.current = performance.now();
@@ -893,11 +975,26 @@ export function PlayPage({
           </div>
         </div>
 
-        {effectiveEngine === '3d' ? (
-          <canvas ref={canvas3dRef} className="highway-canvas highway-canvas-3d" />
-        ) : (
-          <canvas ref={canvas2dRef} className="highway-canvas" />
-        )}
+        <div className="highway-stage">
+          {effectiveEngine === '3d' ? (
+            <canvas
+              key="highway-canvas-3d"
+              ref={canvas3dRef}
+              className="highway-canvas highway-canvas-3d"
+            />
+          ) : (
+            <canvas key="highway-canvas-2d" ref={canvas2dRef} className="highway-canvas" />
+          )}
+          {countInBanner && sessionMode === 'playing' && (
+            <div className="count-in-badge" aria-live="polite">
+              <span>预备小节</span>
+              <strong>
+                {countInBanner.bar} / {countInBanner.totalBars}
+              </strong>
+              <span className="count-in-beat">第 {countInBanner.beat} 拍</span>
+            </div>
+          )}
+        </div>
 
         <div className="highway-transport-bar">
           {sessionMode === 'idle' ? (
@@ -925,7 +1022,11 @@ export function PlayPage({
           <button
             type="button"
             className={`chip-toggle ${effectiveEngine === '3d' ? 'active' : ''}`}
-            onClick={() => onChangeRenderEngine(effectiveEngine === '3d' ? '2d' : '3d')}
+            onClick={() => {
+              const nextEngine = effectiveEngine === '3d' ? '2d' : '3d';
+              if (nextEngine === '3d') setWebglError(false);
+              onChangeRenderEngine(nextEngine);
+            }}
           >
             <span className="status-led" aria-hidden="true" />
             {effectiveEngine === '3d' ? <IconCube size={14} /> : <IconLayers size={14} />}

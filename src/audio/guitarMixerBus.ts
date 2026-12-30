@@ -212,16 +212,16 @@ class ContextMixerGraph {
     irFilter.connect(this.reverbWet);
     this.reverbWet.connect(this.masterOut);
 
-    // 1. Acoustic Guitar Bus (Steel & Nylon) — warm, clean, zero harsh high-shelf hiss
+    // 1. Acoustic Guitar Bus (Steel & Nylon) — HPF 55Hz keeps 6th-string E2 (82.4Hz) full & warm
     this.acousticIn = ctx.createGain();
     const acHpf = ctx.createBiquadFilter();
     acHpf.type = 'highpass';
-    acHpf.frequency.setValueAtTime(80, ctx.currentTime);
+    acHpf.frequency.setValueAtTime(55, ctx.currentTime);
     const acWarmBody = ctx.createBiquadFilter();
     acWarmBody.type = 'peaking';
-    acWarmBody.frequency.setValueAtTime(165, ctx.currentTime);
-    acWarmBody.Q.setValueAtTime(0.9, ctx.currentTime);
-    acWarmBody.gain.setValueAtTime(1.2, ctx.currentTime);
+    acWarmBody.frequency.setValueAtTime(125, ctx.currentTime);
+    acWarmBody.Q.setValueAtTime(0.85, ctx.currentTime);
+    acWarmBody.gain.setValueAtTime(1.6, ctx.currentTime);
     const acMudCut = ctx.createBiquadFilter();
     acMudCut.type = 'peaking';
     acMudCut.frequency.setValueAtTime(380, ctx.currentTime);
@@ -248,16 +248,16 @@ class ContextMixerGraph {
     acComp.connect(acVerbSend);
     acVerbSend.connect(this.reverbSend);
 
-    // 2. Clean Electric Bus — smooth & glassy without compression static
+    // 2. Clean Electric Bus — HPF 58Hz preserves full 6th-string fundamental
     this.cleanIn = ctx.createGain();
     const clHpf = ctx.createBiquadFilter();
     clHpf.type = 'highpass';
-    clHpf.frequency.setValueAtTime(90, ctx.currentTime);
+    clHpf.frequency.setValueAtTime(58, ctx.currentTime);
     const clBody = ctx.createBiquadFilter();
     clBody.type = 'peaking';
-    clBody.frequency.setValueAtTime(210, ctx.currentTime);
-    clBody.Q.setValueAtTime(1.0, ctx.currentTime);
-    clBody.gain.setValueAtTime(1.2, ctx.currentTime);
+    clBody.frequency.setValueAtTime(145, ctx.currentTime);
+    clBody.Q.setValueAtTime(0.9, ctx.currentTime);
+    clBody.gain.setValueAtTime(1.5, ctx.currentTime);
     const clAntiHiss = ctx.createBiquadFilter();
     clAntiHiss.type = 'lowpass';
     clAntiHiss.frequency.setValueAtTime(6400, ctx.currentTime);
@@ -278,11 +278,11 @@ class ContextMixerGraph {
     clComp.connect(clVerbSend);
     clVerbSend.connect(this.reverbSend);
 
-    // 3. Overdrive Electric Bus — clean 4x12 cab shaping ONLY (no double WaveShaper distortion)
+    // 3. Overdrive Electric Bus — HPF 65Hz preserves 6th-string E2/F2/G2/A2 power chords
     this.overdriveIn = ctx.createGain();
     const odHpf = ctx.createBiquadFilter();
     odHpf.type = 'highpass';
-    odHpf.frequency.setValueAtTime(115, ctx.currentTime);
+    odHpf.frequency.setValueAtTime(65, ctx.currentTime);
     const cabLow = ctx.createBiquadFilter();
     cabLow.type = 'peaking';
     cabLow.frequency.setValueAtTime(140, ctx.currentTime);

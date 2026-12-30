@@ -39,11 +39,12 @@ export function playReferenceTone(
   freqHz: number,
   durationSec = 1.4,
   volume = 0.7,
+  whenSec?: number,
 ): void {
   const safeVol = Math.max(0, Math.min(1, volume));
   if (safeVol <= 0.005) return;
 
-  const startTime = ctx.currentTime + 0.01;
+  const startTime = Math.max(whenSec ?? ctx.currentTime + 0.01, ctx.currentTime);
   const endTime = startTime + durationSec;
 
   const master = ctx.createGain();

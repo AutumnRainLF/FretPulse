@@ -18,10 +18,32 @@ export function buildBeatGrid(
   tempoMap: readonly TempoEvent[],
   timeSignatures: readonly TimeSignatureEvent[],
   maxSongMs: number,
+  leadInMeasures = 0,
 ): ScheduledBeat[] {
   const safeTs: TimeSignatureEvent[] =
     timeSignatures.length > 0 ? [...timeSignatures] : [{ tick: 0, numerator: 4, denominator: 4 }];
   const beats: ScheduledBeat[] = [];
+
+  // Optional empty count-in measures placed at negative songMs before beat 1 of measure 1
+  if (leadInMeasures > 0) {
+    const firstBpm = tempoMap[0]?.bpm ?? 100;
+    const firstTs = safeTs[0];
+    const firstNum = Math.max(1, firstTs.numerator);
+    const firstDen = Math.max(1, firstTs.denominator);
+    const firstBeatMs = (60000 / Math.max(20, firstBpm)) * (4 / firstDen);
+    const totalLeadBeats = Math.round(leadInMeasures * firstNum);
+    for (let i = 0; i < totalLeadBeats; i += 1) {
+      const beatInBar = i % firstNum;
+      beats.push({
+        tick: -Math.round((totalLeadBeats - i) * ppq * (4 / firstDen)),
+        songMs: -(totalLeadBeats - i) * firstBeatMs,
+        isDownbeat: beatInBar === 0,
+        beatInBar,
+        beatsInBar: firstNum,
+      });
+    }
+  }
+
   let cursorTick = 0;
   let tsIdx = 0;
   let guard = 0;

@@ -22,6 +22,13 @@ export const CORE_CHORD_NAMES = [
   'Am7',
   'Em7',
   'Dm7',
+  'E5',
+  'A5',
+  'D5',
+  'G5',
+  'C5',
+  'F5',
+  'B5',
 ] as const;
 
 const MIN_CHORD_MIDI = 40; // E2 (~82.4 Hz)
@@ -168,14 +175,14 @@ export class GuitarChordDetector {
   private readonly windowSize: number;
   private readonly ring: Float32Array;
   private readonly hann: Float32Array;
-  private readonly templates: ChordTemplate[];
+  private templates: ChordTemplate[];
   private readonly evalHop: number;
   private readonly smoothingAlpha: number;
   private readonly minConfidence: number;
   private minRms: number;
   private a4Hz: number;
 
-  // Cached cos/sin basis tables keyed by sampleRate for ultra-fast streaming evaluation.
+  // Cached cos/sin basis tables keyed by sampleRate & a4Hz for ultra-fast streaming evaluation.
   private cachedSampleRate = 0;
   private cachedA4Hz = 0;
   private cosBasis: Float32Array[] = [];
@@ -205,18 +212,28 @@ export class GuitarChordDetector {
 
     this.a4Hz = options.a4Hz ?? DEFAULT_A4_HZ;
     this.minRms = options.minRms ?? 0.01;
-    this.minConfidence = options.minConfidence ?? 0.6;
-    this.evalHop = Math.max(128, options.evalHop ?? 1024);
+    this.minConfidence = options.minConfidence ?? 0.54;
+    this.evalHop = Math.max(128, options.evalHop ?? 512);
     this.smoothingAlpha = options.smoothingAlpha ?? 0.45;
 
-    const names = options.chordNames ?? CORE_CHORD_NAMES;
-    this.templates = names
-      .map((n) => buildChordTemplate(n))
-      .filter((t): t is ChordTemplate => t !== null);
+    this.templates = [];
+    this.setChordNames(options.chordNames ?? CORE_CHORD_NAMES);
 
     if (options.sampleRate) {
       this.ensureBasis(options.sampleRate);
     }
+  }
+
+  setChordNames(names: readonly string[]): void {
+    const seen = new Set<string>();
+    const built: ChordTemplate[] = [];
+    for (const raw of names) {
+      const tmpl = buildChordTemplate(raw);
+      if (!tmpl || seen.has(tmpl.name)) continue;
+      seen.add(tmpl.name);
+      built.push(tmpl);
+    }
+    this.templates = built;
   }
 
   private ensureBasis(sampleRate: number): void {
@@ -260,11 +277,13 @@ export class GuitarChordDetector {
       w[i] = x * hann[i];
     }
 
-    const scale = 2 / n;
+    const scaleFull = 2 / n;
     const noteMag = this.noteMagScratch;
     noteMag.fill(0);
 
     for (let idx = 0; idx <= MAX_CHORD_MIDI - MIN_CHORD_MIDI; idx += 1) {
+      const midi = MIN_CHORD_MIDI + idx;
+      // Full 4096-sample Hann window preserves sharp semitone resolution across E2..E5
       const cosArr = this.cosBasis[idx];
       const sinArr = this.sinBasis[idx];
       let re = 0;
@@ -274,19 +293,23 @@ export class GuitarChordDetector {
         re += x * cosArr[i];
         im += x * sinArr[i];
       }
-      noteMag[MIN_CHORD_MIDI + idx] = Math.hypot(re, im) * scale;
+      noteMag[midi] = Math.hypot(re, im) * scaleFull;
     }
 
     return noteMagnitudesToChroma(noteMag);
   }
 
-  private evaluateChroma(chroma: Float32Array, bassChroma: Float32Array): ChordEstimate | null {
+  private evaluateChroma(
+    chroma: Float32Array,
+    bassChroma: Float32Array,
+    alphaOverride?: number,
+  ): ChordEstimate | null {
     if (!this.hasSmooth) {
       this.smoothChroma.set(chroma);
       this.smoothBass.set(bassChroma);
       this.hasSmooth = true;
     } else {
-      const a = this.smoothingAlpha;
+      const a = alphaOverride ?? this.smoothingAlpha;
       for (let i = 0; i < 12; i += 1) {
         this.smoothChroma[i] = this.smoothChroma[i] * (1 - a) + chroma[i] * a;
         this.smoothBass[i] = this.smoothBass[i] * (1 - a) + bassChroma[i] * a;
@@ -308,7 +331,8 @@ export class GuitarChordDetector {
       }
 
       const bassRoot = this.smoothBass[tmpl.rootPc];
-      const parsimonyPenalty = tmpl.noteCount >= 4 ? 0.035 : 0;
+      const parsimonyPenalty =
+        tmpl.noteCount >= 4 ? 0.035 : tmpl.noteCount === 2 ? 0.065 : 0;
       const rawScore = cosSim * 0.88 + 0.22 * bassRoot - 0.1 * nonChordEnergy - parsimonyPenalty;
       const score = Math.max(0, Math.min(1, rawScore));
 
@@ -356,6 +380,7 @@ export class GuitarChordDetector {
     hopSize: number,
     sampleRate: number,
     rms: number,
+    hasOnset = false,
   ): ChordEstimate | null {
     const n = this.windowSize;
     const take = Math.min(samples.length, Math.max(1, hopSize));
@@ -371,11 +396,18 @@ export class GuitarChordDetector {
     this.samplesSinceEval += take;
 
     if (rms < this.minRms) {
+      // Clear stale chord spectrum on silence so the next strum snaps cleanly with zero bleed
+      this.hasSmooth = false;
+      this.smoothChroma.fill(0);
+      this.smoothBass.fill(0);
       this.lastEstimate = null;
       return null;
     }
 
-    if (this.totalSamples >= n && this.samplesSinceEval >= this.evalHop) {
+    const shouldEval =
+      this.totalSamples >= n && (hasOnset || this.samplesSinceEval >= this.evalHop);
+
+    if (shouldEval) {
       this.samplesSinceEval = 0;
       const ordered = this.orderedScratch;
       const start = this.writeIndex;
@@ -384,7 +416,8 @@ export class GuitarChordDetector {
         ordered[i] = this.ring[idx >= n ? idx - n : idx];
       }
       const { chroma, bassChroma } = this.computeChromaFast(ordered, sampleRate);
-      this.lastEstimate = this.evaluateChroma(chroma, bassChroma);
+      // Fast-attack EMA on detected strum onsets so chord changes register without sluggishness
+      this.lastEstimate = this.evaluateChroma(chroma, bassChroma, hasOnset ? 0.82 : undefined);
     }
 
     return this.lastEstimate;

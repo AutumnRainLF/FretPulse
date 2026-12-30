@@ -16,7 +16,7 @@ export class AudioClock {
   }
 
   start(audioTimeSec: number, startSongMs = 0): void {
-    const safeStartMs = Math.max(0, startSongMs);
+    const safeStartMs = Number.isFinite(startSongMs) ? startSongMs : 0;
     this.pausedAtSongMs = safeStartMs;
     this.songStartAudioTimeSec = audioTimeSec - safeStartMs / (1000 * this.speedMultiplier);
     this.running = true;

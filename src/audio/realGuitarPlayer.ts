@@ -66,33 +66,72 @@ export class RealGuitarPlayer {
     return (this.humanizeSeed / 0xffffffff) * 2 - 1;
   }
 
-  async ensureLoaded(ctx?: AudioContext): Promise<boolean> {
-    if (this.bank) {
-      if (ctx) this.prewarmCoreZones(ctx);
-      return true;
-    }
-    if (this.loadingPromise) return this.loadingPromise;
-
-    this.loadingPromise = (async () => {
-      try {
-        const url = `${import.meta.env.BASE_URL}soundfonts/default.sf3`;
-        const resp = await fetch(url);
-        if (!resp.ok) {
-          throw new Error(`Failed to fetch GeneralUser GS SF3 (${resp.status})`);
-        }
-        const buf = await resp.arrayBuffer();
-        this.bank = parseSf2Bank(buf, DEFAULT_SF2_TARGETS);
-        if (ctx) this.prewarmCoreZones(ctx);
-        return true;
-      } catch (err) {
-        console.warn('RealGuitarPlayer SF3 load fallback:', err);
-        return false;
-      } finally {
-        this.loadingPromise = null;
+  async ensureLoaded(ctx?: AudioContext, tone?: GuitarToneId): Promise<boolean> {
+    if (!this.bank) {
+      if (!this.loadingPromise) {
+        this.loadingPromise = (async () => {
+          try {
+            const url = `${import.meta.env.BASE_URL}soundfonts/default.sf3`;
+            const resp = await fetch(url);
+            if (!resp.ok) {
+              throw new Error(`Failed to fetch GeneralUser GS SF3 (${resp.status})`);
+            }
+            const buf = await resp.arrayBuffer();
+            this.bank = parseSf2Bank(buf, DEFAULT_SF2_TARGETS);
+            return true;
+          } catch (err) {
+            console.warn('RealGuitarPlayer SF3 load fallback:', err);
+            return false;
+          } finally {
+            this.loadingPromise = null;
+          }
+        })();
       }
-    })();
+      const ok = await this.loadingPromise;
+      if (!ok) return false;
+    }
 
-    return this.loadingPromise;
+    if (ctx && this.bank) {
+      await this.decodeAllForTone(ctx, tone ?? 'steel');
+      this.prewarmCoreZones(ctx);
+    }
+    return true;
+  }
+
+  /**
+   * Decodes ALL unique sample zones for the given guitar tone (including every 6th-string fret)
+   * and optionally the core drum kit pieces so the very first note/chord plays with zero silence.
+   */
+  async prepareTone(
+    ctx: AudioContext,
+    tone: GuitarToneId,
+    includeDrums = true,
+  ): Promise<void> {
+    const ok = await this.ensureLoaded(ctx, tone);
+    if (!ok || !this.bank) return;
+
+    const tasks: Array<Promise<unknown>> = [this.decodeAllForTone(ctx, tone)];
+    if (includeDrums) {
+      for (const midi of [36, 38, 42]) {
+        for (const z of findZonesForMidi(this.bank, 0, midi, 128, 96)) {
+          tasks.push(this.decodeVorbisSampleAsync(ctx, z.sampleId));
+        }
+      }
+    }
+    await Promise.all(tasks);
+  }
+
+  private async decodeAllForTone(ctx: AudioContext, tone: GuitarToneId): Promise<void> {
+    if (!this.bank || ctx.state === 'closed') return;
+    const preset = getTonePresetNumber(tone);
+    const zones = this.bank.presets.get(preset);
+    if (!zones || zones.length === 0) return;
+
+    const ids = new Set<number>();
+    for (const z of zones) {
+      ids.add(z.sampleId);
+    }
+    await Promise.all(Array.from(ids, (id) => this.decodeVorbisSampleAsync(ctx, id)));
   }
 
   isLoaded(): boolean {
@@ -257,7 +296,8 @@ export class RealGuitarPlayer {
         ? whenSec + durationSec + releaseSec
         : whenSec + Math.min(durationSec + releaseSec, Math.max(0.12, playableSec - 0.015));
 
-    const peakGain = Math.min(0.82, volume * zone.attenuationGain);
+    const effectiveAtten = isDrum ? zone.attenuationGain : Math.max(0.55, zone.attenuationGain);
+    const peakGain = Math.min(0.84, volume * effectiveAtten);
 
     // Strictly continuous click-free envelope (zero mid-note setValueAtTime jumps)
     gain.gain.setValueAtTime(0.0001, whenSec);
@@ -307,22 +347,23 @@ export class RealGuitarPlayer {
     const detuneCents = humanize ? this.nextHumanizeSigned() * 2.2 : 0;
 
     if (!this.bank) {
-      void this.ensureLoaded(ctx);
-      playReferenceTone(ctx, midiToFreq(midi), durationSec, volume * 0.65);
+      void this.ensureLoaded(ctx, tone);
+      playReferenceTone(ctx, midiToFreq(midi), durationSec, volume * 0.65, whenSec);
       return;
     }
 
     const preset = getTonePresetNumber(tone);
     const zones = findZonesForMidi(this.bank, preset, midi, 0, effectiveVel);
     if (zones.length === 0) {
-      playReferenceTone(ctx, midiToFreq(midi), durationSec, volume * 0.65);
+      playReferenceTone(ctx, midiToFreq(midi), durationSec, volume * 0.65, whenSec);
       return;
     }
 
     const busGraph = this.mixerBus.getGraph(ctx);
     const destNode = busGraph.getInputForTone(tone);
     const panOffset = options.panOffset ?? computeStringStereoSpread(midi);
-    const toneTrim = tone === 'overdrive' ? 0.56 : tone === 'steel' ? 0.78 : 0.72;
+    const toneTrim =
+      tone === 'overdrive' ? 0.64 : tone === 'steel' ? 0.92 : tone === 'nylon' ? 0.82 : 0.76;
     const perZoneVol = (toneTrim * volume * velGainScale) / Math.sqrt(zones.length);
 
     let triggeredAny = false;
@@ -346,7 +387,7 @@ export class RealGuitarPlayer {
     }
 
     if (!triggeredAny) {
-      playReferenceTone(ctx, midiToFreq(midi), Math.min(0.65, durationSec), volume * 0.5);
+      playReferenceTone(ctx, midiToFreq(midi), Math.min(0.65, durationSec), volume * 0.5, whenSec);
     }
   }
 

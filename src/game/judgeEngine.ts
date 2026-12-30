@@ -124,13 +124,13 @@ function matchChordFrame(
   const top1Name = normalizeChordName(frame.chord.chordName);
 
   if (top1Name === target) {
-    if (absRealDeltaMs <= windows.perfect && frame.chord.confidence >= 0.78) {
+    if (absRealDeltaMs <= windows.perfect && frame.chord.confidence >= 0.66) {
       return { matched: true, grade: 'perfect', top1: true };
     }
     if (absRealDeltaMs <= windows.great) {
       return { matched: true, grade: 'great', top1: true };
     }
-    if (absRealDeltaMs <= windows.good) {
+    if (absRealDeltaMs <= windows.good + 45) {
       return { matched: true, grade: 'good', top1: true };
     }
     return { matched: false, grade: 'miss', top1: true };
@@ -142,7 +142,7 @@ function matchChordFrame(
     second &&
     normalizeChordName(second.chordName) === target &&
     frame.chord.rootPc === note.rootPc &&
-    absRealDeltaMs <= windows.good
+    absRealDeltaMs <= windows.good + 45
   ) {
     return { matched: true, grade: 'good', top1: false };
   }
@@ -299,11 +299,12 @@ export class RhythmJudgeEngine {
       };
     }
 
-    // NORMAL MODE: auto-miss expired notes past the Good window.
+    // NORMAL MODE: auto-miss expired notes past the Good window (+45ms grace for chord FFT fill).
     for (const state of this.states) {
       if (state.status !== 'upcoming') continue;
       const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
-      if (realDeltaMs > windows.good) {
+      const chordLateGrace = state.note.kind === 'chord' ? 45 : 0;
+      if (realDeltaMs > windows.good + chordLateGrace) {
         events.push(this.recordJudge(state, 'miss', realDeltaMs, frame.audioTimeSec, judgeTimeMs));
       } else if (realDeltaMs < -windows.good) {
         break;
@@ -320,9 +321,10 @@ export class RhythmJudgeEngine {
       for (const state of this.states) {
         if (state.status !== 'upcoming') continue;
         const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
+        const chordLateGrace = state.note.kind === 'chord' ? 45 : 0;
         if (realDeltaMs < -windows.good) break;
         const absDelta = Math.abs(realDeltaMs);
-        if (absDelta > windows.good) continue;
+        if (realDeltaMs > windows.good + chordLateGrace || realDeltaMs < -windows.good) continue;
 
         let matched = false;
         let candidateGrade: JudgeGrade = 'good';
