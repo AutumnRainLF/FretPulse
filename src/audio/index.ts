@@ -28,12 +28,21 @@ export {
 
 export { ScreenWakeLockController } from './wakeLock';
 export {
+  DEFAULT_SF2_TARGETS,
   findZoneForMidi,
+  findZonesForMidi,
+  makePresetKey,
   parseSf2Bank,
   type Sf2Bank,
   type Sf2SampleData,
   type Sf2SampleZone,
+  type Sf2TargetSpec,
 } from './sf2Parser';
+export {
+  GuitarMixerBus,
+  type MixOptions,
+  type ReverbPresetId,
+} from './guitarMixerBus';
 export {
   GUITAR_TONE_PRESETS,
   RealGuitarPlayer,

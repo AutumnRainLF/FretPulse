@@ -1,5 +1,7 @@
 import { DEFAULT_OFFSET_MS_ANDROID, DEFAULT_OFFSET_MS_DESKTOP } from '../audio/micCapture';
+import type { ReverbPresetId } from '../audio/guitarMixerBus';
 import type { GuitarToneId } from '../audio/realGuitarPlayer';
+import type { MetronomeStyle } from '../game/metronomeScheduler';
 
 export type ThemeId = 'frosted' | 'acrylic' | 'neon' | 'studio';
 export type RenderEngineMode = '3d' | '2d';
@@ -12,6 +14,9 @@ export const STORAGE_KEYS = {
   a4Hz: 'fretpulse.a4Hz',
   preferredDeviceId: 'fretpulse.preferredDeviceId',
   guitarTone: 'fretpulse.guitarTone',
+  reverbPreset: 'fretpulse.reverbPreset',
+  reverbMix: 'fretpulse.reverbMix',
+  metronomeStyle: 'fretpulse.metronomeStyle',
   backingEnabled: 'fretpulse.backingEnabled',
   backingVolume: 'fretpulse.backingVolume',
   metronomeVolume: 'fretpulse.metronomeVolume',
@@ -29,6 +34,9 @@ export interface UserAudioSettings {
   a4Hz: number;
   preferredDeviceId: string | null;
   guitarTone: GuitarToneId;
+  reverbPreset: ReverbPresetId;
+  reverbMix: number;
+  metronomeStyle: MetronomeStyle;
   backingEnabled: boolean;
   backingVolume: number;
   metronomeVolume: number;
@@ -70,6 +78,9 @@ function defaultSettings(): UserAudioSettings {
     a4Hz: 440,
     preferredDeviceId: null,
     guitarTone: 'steel',
+    reverbPreset: 'wood',
+    reverbMix: 0.32,
+    metronomeStyle: 'drums',
     backingEnabled: true,
     backingVolume: 0.65,
     metronomeVolume: 0.7,
@@ -98,6 +109,17 @@ export function loadAudioSettings(): UserAudioSettings {
       ? rawTone
       : defaults.guitarTone;
 
+  const rawReverbPreset = storage.getItem(STORAGE_KEYS.reverbPreset);
+  const reverbPreset: ReverbPresetId =
+    rawReverbPreset === 'dry' || rawReverbPreset === 'wood' || rawReverbPreset === 'live'
+      ? rawReverbPreset
+      : defaults.reverbPreset;
+
+  const rawReverbMix = storage.getItem(STORAGE_KEYS.reverbMix);
+  const rawMetroStyle = storage.getItem(STORAGE_KEYS.metronomeStyle);
+  const metronomeStyle: MetronomeStyle =
+    rawMetroStyle === 'click' || rawMetroStyle === 'drums' ? rawMetroStyle : defaults.metronomeStyle;
+
   const rawBackingEnabled = storage.getItem(STORAGE_KEYS.backingEnabled);
   const rawBackingVol = storage.getItem(STORAGE_KEYS.backingVolume);
   const rawMetroVol = storage.getItem(STORAGE_KEYS.metronomeVolume);
@@ -125,6 +147,9 @@ export function loadAudioSettings(): UserAudioSettings {
     a4Hz: Number.isFinite(rawA4) && rawA4 >= 415 && rawA4 <= 466 ? rawA4 : defaults.a4Hz,
     preferredDeviceId: deviceId && deviceId.length > 0 ? deviceId : null,
     guitarTone,
+    reverbPreset,
+    reverbMix: rawReverbMix !== null ? clamp(Number(rawReverbMix), 0, 0.85, defaults.reverbMix) : defaults.reverbMix,
+    metronomeStyle,
     backingEnabled: rawBackingEnabled === null ? defaults.backingEnabled : rawBackingEnabled === '1',
     backingVolume: rawBackingVol !== null ? clamp(Number(rawBackingVol), 0, 1, defaults.backingVolume) : defaults.backingVolume,
     metronomeVolume: rawMetroVol !== null ? clamp(Number(rawMetroVol), 0, 1, defaults.metronomeVolume) : defaults.metronomeVolume,
@@ -150,6 +175,9 @@ export function saveAudioSettings(partial: Partial<UserAudioSettings>): UserAudi
     storage.setItem(STORAGE_KEYS.noiseGateRms, String(next.noiseGateRms));
     storage.setItem(STORAGE_KEYS.a4Hz, String(next.a4Hz));
     storage.setItem(STORAGE_KEYS.guitarTone, next.guitarTone);
+    storage.setItem(STORAGE_KEYS.reverbPreset, next.reverbPreset);
+    storage.setItem(STORAGE_KEYS.reverbMix, String(next.reverbMix));
+    storage.setItem(STORAGE_KEYS.metronomeStyle, next.metronomeStyle);
     storage.setItem(STORAGE_KEYS.backingEnabled, next.backingEnabled ? '1' : '0');
     storage.setItem(STORAGE_KEYS.backingVolume, String(next.backingVolume));
     storage.setItem(STORAGE_KEYS.metronomeVolume, String(next.metronomeVolume));

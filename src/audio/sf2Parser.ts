@@ -1,6 +1,6 @@
 /**
- * Pure TypeScript SoundFont 2 (SF2) RIFF parser tailored for offline guitar playback.
- * Zero DOM dependencies so it can be unit-tested directly in Node.
+ * Pure TypeScript SoundFont 2/3 (SF2 / SF3 Ogg Vorbis) RIFF parser tailored for offline guitar
+ * and drum kit playback. Zero DOM dependencies so it can be unit-tested directly in Node.
  */
 
 export interface Sf2SampleData {
@@ -11,7 +11,11 @@ export interface Sf2SampleData {
   pitchCorrectionCents: number;
   loopStart: number;
   loopEnd: number;
-  pcm: Float32Array;
+  isVorbis: boolean;
+  /** Present for uncompressed SF2 PCM samples. */
+  pcm: Float32Array | null;
+  /** Present for SF3 Ogg Vorbis compressed samples (full OggS stream). */
+  encodedOgg: Uint8Array | null;
 }
 
 export interface Sf2SampleZone {
@@ -23,14 +27,36 @@ export interface Sf2SampleZone {
   rootKey: number;
   coarseTune: number;
   fineTune: number;
+  /** Stereo pan in [-1, 1] decoded from SF2 generator 17 (-500..+500). */
+  pan: number;
+  /** Linear attenuation multiplier decoded from SF2 generator 48 (centibels). */
+  attenuationGain: number;
   loopMode: number;
   releaseSec: number;
   sample: Sf2SampleData;
 }
 
+export interface Sf2TargetSpec {
+  bank: number;
+  preset: number;
+}
+
 export interface Sf2Bank {
   samples: Map<number, Sf2SampleData>;
+  /** Keyed by `bank * 128 + preset`. */
   presets: Map<number, Sf2SampleZone[]>;
+}
+
+export const DEFAULT_SF2_TARGETS: readonly Sf2TargetSpec[] = [
+  { bank: 0, preset: 24 }, // Nylon Guitar
+  { bank: 0, preset: 25 }, // Steel Guitar
+  { bank: 0, preset: 27 }, // Clean Electric Guitar
+  { bank: 0, preset: 29 }, // Overdrive Electric Guitar
+  { bank: 128, preset: 0 }, // Standard 1 Drum Kit
+];
+
+export function makePresetKey(bank: number, preset: number): number {
+  return bank * 128 + preset;
 }
 
 interface ChunkRange {
@@ -68,7 +94,6 @@ function parseGenRange(
     const pos = genChunk.off + idx * 4;
     if (pos + 4 > genChunk.off + genChunk.size) break;
     const oper = dv.getUint16(pos, true);
-    // Keep raw uint16 for range/index operators, decode signed for tuning/timecents when read.
     map[oper] = dv.getUint16(pos + 2, true);
   }
   return map;
@@ -86,13 +111,27 @@ function parseKeyRange(raw: number | undefined): [number, number] {
   return [low, high >= low ? high : 127];
 }
 
+function normalizeTargets(
+  targets: readonly (number | Sf2TargetSpec)[],
+): Set<number> {
+  const set = new Set<number>();
+  for (const t of targets) {
+    if (typeof t === 'number') {
+      set.add(makePresetKey(0, t));
+    } else {
+      set.add(makePresetKey(t.bank, t.preset));
+    }
+  }
+  return set;
+}
+
 export function parseSf2Bank(
   buffer: ArrayBuffer,
-  targetPresets: readonly number[] = [24, 25, 27, 29],
+  targetPresets: readonly (number | Sf2TargetSpec)[] = DEFAULT_SF2_TARGETS,
 ): Sf2Bank {
   const dv = new DataView(buffer);
   if (buffer.byteLength < 12 || readAscii(dv, 0, 4) !== 'RIFF' || readAscii(dv, 8, 4) !== 'sfbk') {
-    throw new Error('Invalid SF2 file: missing RIFF/sfbk header.');
+    throw new Error('Invalid SF2/SF3 file: missing RIFF/sfbk header.');
   }
 
   const chunks: Record<string, ChunkRange> = {};
@@ -116,7 +155,7 @@ export function parseSf2Bank(
   const required = ['smpl', 'phdr', 'pbag', 'pgen', 'inst', 'ibag', 'igen', 'shdr'];
   for (const name of required) {
     if (!chunks[name]) {
-      throw new Error(`Invalid SF2 file: missing required subchunk "${name}".`);
+      throw new Error(`Invalid SF2/SF3 file: missing required subchunk "${name}".`);
     }
   }
 
@@ -146,7 +185,34 @@ export function parseSf2Bank(
     const sampleRate = dv.getUint32(p + 36, true) || 44100;
     const originalPitch = dv.getUint8(p + 40);
     const pitchCorrectionCents = dv.getInt8(p + 41);
+    const sampleType = dv.getUint16(p + 44, true);
+    const isVorbis = (sampleType & 0x0010) !== 0;
 
+    if (end <= start) return null;
+
+    if (isVorbis) {
+      // SF3: start/end are byte offsets within smpl; loopStart/loopEnd are 0-based sample frames.
+      const byteStart = smpl.off + start;
+      const byteEnd = smpl.off + end;
+      if (byteEnd > buffer.byteLength || byteEnd <= byteStart) return null;
+      const encodedOgg = new Uint8Array(buffer.slice(byteStart, byteEnd));
+      const data: Sf2SampleData = {
+        id: sampleId,
+        name,
+        sampleRate,
+        originalPitch: originalPitch >= 0 && originalPitch <= 127 ? originalPitch : 60,
+        pitchCorrectionCents,
+        loopStart: Math.max(0, startLoop),
+        loopEnd: Math.max(0, endLoop),
+        isVorbis: true,
+        pcm: null,
+        encodedOgg,
+      };
+      sampleCache.set(sampleId, data);
+      return data;
+    }
+
+    // Standard SF2 uncompressed 16-bit PCM: start/end are 16-bit sample indices.
     const frameCount = Math.max(0, end - start);
     if (frameCount === 0 || smpl.off + end * 2 > buffer.byteLength) return null;
 
@@ -163,7 +229,9 @@ export function parseSf2Bank(
       pitchCorrectionCents,
       loopStart: Math.max(0, startLoop - start),
       loopEnd: Math.max(0, Math.min(frameCount, endLoop - start)),
+      isVorbis: false,
       pcm,
+      encodedOgg: null,
     };
     sampleCache.set(sampleId, data);
     return data;
@@ -171,14 +239,15 @@ export function parseSf2Bank(
 
   const presetRecordCount = Math.max(0, Math.floor(phdr.size / 38) - 1);
   const instRecordCount = Math.max(0, Math.floor(inst.size / 22) - 1);
-  const targetSet = new Set(targetPresets);
+  const targetSet = normalizeTargets(targetPresets);
   const presets = new Map<number, Sf2SampleZone[]>();
 
   for (let pIdx = 0; pIdx < presetRecordCount; pIdx += 1) {
     const pOff = phdr.off + pIdx * 38;
     const presetNum = dv.getUint16(pOff + 20, true);
     const bankNum = dv.getUint16(pOff + 22, true);
-    if (bankNum !== 0 || !targetSet.has(presetNum)) continue;
+    const presetKey = makePresetKey(bankNum, presetNum);
+    if (!targetSet.has(presetKey)) continue;
 
     const pBagStart = dv.getUint16(pOff + 24, true);
     const pBagEnd = dv.getUint16(pOff + 38 + 24, true);
@@ -202,6 +271,8 @@ export function parseSf2Bank(
       const [pKeyLow, pKeyHigh] = parseKeyRange(pMerged[43]);
       const pCoarse = toInt16(pMerged[51]);
       const pFine = toInt16(pMerged[52]);
+      const pPan = pMerged[17] !== undefined ? toInt16(pMerged[17]) : 0;
+      const pAtten = pMerged[48] !== undefined ? Math.max(0, toInt16(pMerged[48])) : 0;
       const pRelease = pMerged[38] !== undefined ? toInt16(pMerged[38]) : undefined;
 
       const iOff = inst.off + instId * 22;
@@ -237,6 +308,14 @@ export function parseSf2Bank(
 
         const coarseTune = toInt16(merged[51]) + pCoarse;
         const fineTune = toInt16(merged[52]) + pFine + sample.pitchCorrectionCents;
+        const rawPan = (merged[17] !== undefined ? toInt16(merged[17]) : 0) + pPan;
+        const pan = Math.max(-1, Math.min(1, rawPan / 500));
+
+        const rawAttenCb = (merged[48] !== undefined ? Math.max(0, toInt16(merged[48])) : 0) + pAtten;
+        const clampedCb = Math.max(0, Math.min(480, rawAttenCb));
+        // SF2 initialAttenuation is in tenths of a dB; scale gently so quiet layers stay audible
+        const attenuationGain = Math.pow(10, -clampedCb / 400);
+
         const loopMode = merged[54] ?? 0;
         const releaseTc =
           merged[38] !== undefined ? toInt16(merged[38]) + (pRelease ?? 0) : pRelease;
@@ -250,37 +329,45 @@ export function parseSf2Bank(
           rootKey,
           coarseTune,
           fineTune,
+          pan,
+          attenuationGain,
           loopMode,
-          releaseSec: timecentsToSeconds(releaseTc, 0.25),
+          releaseSec: timecentsToSeconds(releaseTc, 0.28),
           sample,
         });
       }
     }
 
     if (zones.length > 0) {
-      presets.set(presetNum, zones);
+      const existing = presets.get(presetKey);
+      if (existing) {
+        existing.push(...zones);
+      } else {
+        presets.set(presetKey, zones);
+      }
     }
   }
 
   return { samples: sampleCache, presets };
 }
 
-export function findZoneForMidi(
+/**
+ * Returns ALL zones covering the given MIDI key (preserving stereo L/R sample pairs).
+ */
+export function findZonesForMidi(
   bank: Sf2Bank,
   preset: number,
   midi: number,
-): Sf2SampleZone | null {
-  const zones = bank.presets.get(preset);
-  if (!zones || zones.length === 0) return null;
+  bankNum = 0,
+): Sf2SampleZone[] {
+  const zones = bank.presets.get(makePresetKey(bankNum, preset));
+  if (!zones || zones.length === 0) return [];
 
   const target = Math.round(midi);
-  for (const z of zones) {
-    if (target >= z.keyLow && target <= z.keyHigh) {
-      return z;
-    }
-  }
+  const exact = zones.filter((z) => target >= z.keyLow && target <= z.keyHigh);
+  if (exact.length > 0) return exact;
 
-  // Fallback to closest key-range zone if outside range
+  // Fallback to closest key-range zone if outside programmed key range
   let best = zones[0];
   let bestDist = Number.POSITIVE_INFINITY;
   for (const z of zones) {
@@ -291,5 +378,14 @@ export function findZoneForMidi(
       best = z;
     }
   }
-  return best;
+  return [best];
+}
+
+export function findZoneForMidi(
+  bank: Sf2Bank,
+  preset: number,
+  midi: number,
+  bankNum = 0,
+): Sf2SampleZone | null {
+  return findZonesForMidi(bank, preset, midi, bankNum)[0] ?? null;
 }

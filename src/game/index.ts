@@ -25,5 +25,6 @@ export {
 export {
   MetronomeScheduler,
   buildBeatGrid,
+  type MetronomeStyle,
   type ScheduledBeat,
 } from './metronomeScheduler';

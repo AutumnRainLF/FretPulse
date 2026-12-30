@@ -13,13 +13,16 @@
   - **Guitar Pro**：`.gp` / `.gpx` / `.gp5` / `.gp4` / `.gp3`（保留六线谱弦品、调弦、Tempo Map 与拍号）。
   - **MusicXML / MIDI**：`.xml` / `.mxl` / `.mid`（通用乐谱与节拍标准，MIDI 自动通过动态规划优化弦品指法）。
   - **ASCII 六线谱 / ChordPro**：`.txt` / `.cho` / `.chordpro`（轻量文本吉他谱与和弦伴奏谱）。
-- **真实吉他音频采样（100% 离线 SF2）**：
-  - 内置 `sonivox.sf2` 与纯 TS SoundFont 解析器，支持 **钢弦木吉他 / 尼龙古典 / 清音电吉他 / 过载电吉他** 4 种音色，覆盖曲库试听、调音器标准音与演奏实时伴奏示范（支持伴奏 / 节拍器 / 判定音效独立音量）。
-- **Three.js 3D 透视吉他指板引擎**：
-  - 实木纹理指板、金属品丝、6 根拨弦震动琴弦、立体音符块与延音柱、命中粒子爆裂效果；支持 **3D / 2D 一键切换** 与 **高画质 / 省电模式**。
-- **竖屏移动端与毛玻璃 / 亚克力外观主题**：
-  - Android 端默认 **竖屏模式（`sensorPortrait`）** 并配备底部毛玻璃导航栏；桌面端保留顶部标签栏。
-  - 内置 4 套主题：**毛玻璃 (Frosted)**、**亚克力磨砂 (Acrylic)**、**霓虹舞台玻璃 (Neon)**、**深色录音室 (Studio)**，支持实时调节模糊强度（`4–32 px`）与透明度（`35%–92%`）。
+- **真实吉他音频采样与棚级混音（100% 离线 GeneralUser GS SF3）**：
+  - 内置 `default.sf3`（GeneralUser GS 2.0.3，4.31 MB，支持 Ogg Vorbis 立体声双区采样与鼓组）及纯 TS SF2/SF3 解析器。
+  - **独立混音总线 (`GuitarMixerBus`)**：木吉他高通 + 480Hz 去闷 + 5kHz 空气感 + 压缩；电吉他非对称电子管软削波 + 4x12 箱体 EQ；程序化木箱体与房间立体声卷积混响（`dry` / `wood` / `live` 三档 + 干湿比滑块）；每弦立体声声像分布。
+  - **双模式节拍器**：支持在清脆滴答声 (`click`) 与 GeneralUser GS **真实鼓组律动 (`drums`)**（底鼓/军鼓/闭镲 + 八分音符律动）间自由切换。
+- **Blender PBR 3D 吉他指板引擎与 RenderEffect**：
+  - 通过无头 **Blender 4.5 LTS (`bpy`)** 生成并导出轻量化 PBR `.glb` 资产：`guitar_neck.glb`（倒角玫瑰木指板、米色包边、骨质琴枕、珍珠贝梯形品记、双线圈拾音器与铬金属琴桥）、`note_gem.glb`（倒角六角拨片音符块）、`chord_bar.glb`（倒角和弦横条）。
+  - Three.js 启用 `ACESFilmicToneMapping` + `RoomEnvironment` IBL 环境反射 + `EffectComposer` / `UnrealBloomPass` 发光后处理（省电模式自动旁路）；Android API 31+ 原生集成 `RenderEffectPlugin`（窗体背景模糊与内容模糊能力检测）。
+- **竖屏移动端、差异化主题与底部椭圆胶囊 Dock**：
+  - Android 端默认 **竖屏模式（`sensorPortrait`）**；桌面端与移动端统一移除顶部矩形标签栏，改为底部居中的 **椭圆胶囊悬浮 Dock**（带平滑滑动高亮指示器）。
+  - 4 套主题不仅改配色，还改变模块结构外观：**毛玻璃 (Frosted)**（大圆角液态冰青玻璃）、**亚克力 (Acrylic)**（微噪点磨砂 + 左侧 Fluent 强调竖条）、**霓虹舞台 (Neon)**（机甲切角边框 + 发光 HUD）、**硬件音箱 (Studio)**（拉丝铝实体面板 + 内凹 LCD + 琥珀 LED，零模糊）。
 - **丰富练琴内容与成绩档案**：
   - 6 套内置示例曲目（E 小调入门 Riff、1-2-3-4 爬格子热身、民谣分解和弦、摇滚强力和弦 Riff、C-G-Am-F 流行和弦、变速变拍 MusicXML）。
   - IndexedDB 本地记录每次练琴成绩，自动统计每首曲目的最高分、最佳准确率与最大连击纪录。

@@ -8,6 +8,7 @@ import {
   type GuitarToneId,
   type MicCaptureController,
   type RawAudioFrame,
+  type ReverbPresetId,
 } from '../audio';
 import {
   DEMO_CHART_PRESETS,
@@ -30,6 +31,7 @@ import {
   buildMeasureTimeline,
   type GameStatsSnapshot,
   type JudgePreset,
+  type MetronomeStyle,
 } from '../game';
 import {
   DEFAULT_HIGHWAY_CONFIG,
@@ -56,6 +58,9 @@ export interface PlayPageProps {
   a4Hz: number;
   selectedDeviceId: string | null;
   guitarTone: GuitarToneId;
+  reverbPreset: ReverbPresetId;
+  reverbMix: number;
+  metronomeStyle: MetronomeStyle;
   backingEnabled: boolean;
   backingVolume: number;
   metronomeVolume: number;
@@ -68,6 +73,9 @@ export interface PlayPageProps {
   onBackToLibrary: () => void;
   onGoToCalibration: () => void;
   onChartLoaded: (chart: ChartDocument) => void;
+  onChangeReverbPreset: (preset: ReverbPresetId) => void;
+  onChangeReverbMix: (mix: number) => void;
+  onChangeMetronomeStyle: (style: MetronomeStyle) => void;
   onChangeBackingEnabled: (enabled: boolean) => void;
   onChangeBackingVolume: (vol: number) => void;
   onChangeMetronomeVolume: (vol: number) => void;
@@ -98,6 +106,9 @@ export function PlayPage({
   a4Hz,
   selectedDeviceId,
   guitarTone,
+  reverbPreset,
+  reverbMix,
+  metronomeStyle,
   backingEnabled,
   backingVolume,
   metronomeVolume,
@@ -110,6 +121,9 @@ export function PlayPage({
   onBackToLibrary,
   onGoToCalibration,
   onChartLoaded,
+  onChangeReverbPreset,
+  onChangeReverbMix,
+  onChangeMetronomeStyle,
   onChangeBackingEnabled,
   onChangeBackingVolume,
   onChangeMetronomeVolume,
@@ -277,7 +291,13 @@ export function PlayPage({
 
   useEffect(() => {
     metronomeRef.current.setEnabled(metronomeOn);
-  }, [metronomeOn]);
+    metronomeRef.current.setStyle(metronomeStyle);
+  }, [metronomeOn, metronomeStyle]);
+
+  useEffect(() => {
+    const ctx = mic.getAudioContext() ?? simCtxRef.current ?? undefined;
+    realGuitarPlayer.setMixOptions({ reverbPreset, reverbMix }, ctx ?? undefined);
+  }, [reverbPreset, reverbMix, mic]);
 
   useEffect(() => {
     backingRef.current.setEnabled(backingEnabled);
@@ -971,6 +991,30 @@ export function PlayPage({
             </label>
 
             <label className="control-field">
+              <span>箱体空间混响 {Math.round(reverbMix * 100)}%</span>
+              <input
+                type="range"
+                min={0}
+                max={0.85}
+                step={0.02}
+                value={reverbMix}
+                onChange={(e) => onChangeReverbMix(Number(e.target.value))}
+              />
+            </label>
+
+            <label className="control-field">
+              <span>混响空间预设</span>
+              <select
+                value={reverbPreset}
+                onChange={(e) => onChangeReverbPreset(e.target.value as ReverbPresetId)}
+              >
+                <option value="dry">干声近场 (Dry)</option>
+                <option value="wood">木箱体录音房 (Wood)</option>
+                <option value="live">Live 厅堂 (Live)</option>
+              </select>
+            </label>
+
+            <label className="control-field">
               <span>判定音效音量 {Math.round(sfxVolume * 100)}%</span>
               <input
                 type="range"
@@ -1004,6 +1048,13 @@ export function PlayPage({
               onClick={() => setMetronomeOn((v) => !v)}
             >
               节拍器
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${metronomeStyle === 'drums' ? 'active' : ''}`}
+              onClick={() => onChangeMetronomeStyle(metronomeStyle === 'drums' ? 'click' : 'drums')}
+            >
+              {metronomeStyle === 'drums' ? '鼓组伴拍' : '清脆滴答'}
             </button>
             {effectiveEngine === '2d' && (
               <button

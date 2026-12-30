@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MicCaptureController, type CaptureMode, type RawAudioFrame } from '../audio';
+import {
+  MicCaptureController,
+  realGuitarPlayer,
+  type CaptureMode,
+  type RawAudioFrame,
+} from '../audio';
 import type { ChartDocument } from '../chart';
 import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
+import {
+  applyThemeRenderEffect,
+  getNativeRenderEffectCapabilities,
+  type RenderEffectCapabilities,
+} from '../native/renderEffect';
 import {
   clearPracticeRecords,
   computeChartBests,
@@ -29,14 +39,14 @@ interface CapabilityCheck {
 const REPO_URL = 'https://github.com/AutumnRainLF/FretPulse';
 
 const NAV_ITEMS: ReadonlyArray<{ id: TabId; label: string; shortLabel: string; icon: string }> = [
-  { id: 'play', label: '演奏 (Play)', shortLabel: '演奏', icon: '🎸' },
-  { id: 'library', label: '曲库与导入 (Library)', shortLabel: '曲库', icon: '🎼' },
-  { id: 'tuner', label: '调音器 (Tuner)', shortLabel: '调音', icon: '🎛' },
-  { id: 'calibration', label: '延迟校准 (Calibration)', shortLabel: '校准', icon: '⏱' },
-  { id: 'overview', label: '档案与概览 (Records)', shortLabel: '档案', icon: '🏆' },
+  { id: 'play', label: '演奏', shortLabel: '演奏', icon: '🎸' },
+  { id: 'library', label: '曲库', shortLabel: '曲库', icon: '🎼' },
+  { id: 'tuner', label: '调音', shortLabel: '调音', icon: '🎛' },
+  { id: 'calibration', label: '校准', shortLabel: '校准', icon: '⏱' },
+  { id: 'overview', label: '档案', shortLabel: '档案', icon: '🏆' },
 ];
 
-function detectCapabilities(): CapabilityCheck[] {
+function detectCapabilities(renderEffectCaps: RenderEffectCapabilities | null): CapabilityCheck[] {
   const hasWindow = typeof window !== 'undefined';
   const hasAudioContext =
     hasWindow &&
@@ -60,12 +70,24 @@ function detectCapabilities(): CapabilityCheck[] {
         ?.isNativePlatform?.(),
     );
 
+  const reDetail = renderEffectCaps?.available
+    ? `API ${renderEffectCaps.sdkInt} 原生 RenderEffect 已启用（跨窗模糊 ${renderEffectCaps.crossWindowBlurEnabled ? 'ON' : '系统关闭'}）`
+    : isCapacitorNative
+      ? 'Android API < 31，自动回退至 CSS backdrop-filter'
+      : 'Web 模式使用 Three.js Bloom + CSS RenderEffect 滤镜';
+
   return [
     {
       id: 'platform',
       label: '运行环境',
       ok: true,
       detail: isCapacitorNative ? 'Capacitor Android 竖屏原生容器' : 'Web 浏览器实时模式',
+    },
+    {
+      id: 'render-effect',
+      label: 'RenderEffect',
+      ok: true,
+      detail: reDetail,
     },
     {
       id: 'secure',
@@ -77,13 +99,13 @@ function detectCapabilities(): CapabilityCheck[] {
       id: 'webgl',
       label: 'WebGL 3D',
       ok: hasWebGL,
-      detail: hasWebGL ? 'Three.js 3D 指板引擎可用' : '将自动降级为 2D Canvas 轨道',
+      detail: hasWebGL ? 'Three.js + Blender PBR + Bloom 引擎可用' : '将自动降级为 2D Canvas 轨道',
     },
     {
       id: 'audio-ctx',
       label: 'AudioContext',
       ok: hasAudioContext,
-      detail: hasAudioContext ? 'Web Audio + 离线 SF2 吉他采样可用' : '浏览器不支持 AudioContext',
+      detail: hasAudioContext ? 'Web Audio + GeneralUser GS SF3 混音总线可用' : '浏览器不支持 AudioContext',
     },
     {
       id: 'worklet',
@@ -116,6 +138,7 @@ export function App() {
   const [sampleRate, setSampleRate] = useState(48000);
   const [micError, setMicError] = useState<string | null>(null);
   const [records, setRecords] = useState<PracticeRecord[]>([]);
+  const [renderEffectCaps, setRenderEffectCaps] = useState<RenderEffectCapabilities | null>(null);
 
   const micRef = useRef<MicCaptureController | null>(null);
   if (!micRef.current) {
@@ -123,13 +146,26 @@ export function App() {
   }
   const frameListenersRef = useRef(new Set<(frame: RawAudioFrame) => void>());
 
-  // Apply theme & glass CSS variables globally
+  // Apply theme CSS variables & native Android RenderEffect window backdrop blur
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
     root.style.setProperty('--glass-blur', `${settings.glassBlurPx}px`);
     root.style.setProperty('--glass-opacity', String(settings.glassOpacity));
+    void applyThemeRenderEffect(settings.theme, settings.glassBlurPx);
   }, [settings.theme, settings.glassBlurPx, settings.glassOpacity]);
+
+  // Keep studio mixer reverb preset & mix in sync globally
+  useEffect(() => {
+    realGuitarPlayer.setMixOptions({
+      reverbPreset: settings.reverbPreset,
+      reverbMix: settings.reverbMix,
+    });
+  }, [settings.reverbPreset, settings.reverbMix]);
+
+  useEffect(() => {
+    void getNativeRenderEffectCapabilities().then(setRenderEffectCaps);
+  }, []);
 
   const refreshRecords = useCallback(async () => {
     const list = await listPracticeRecords().catch(() => []);
@@ -207,8 +243,15 @@ export function App() {
     setSettings(next);
   }, []);
 
-  const capabilities = useMemo(() => detectCapabilities(), []);
+  const capabilities = useMemo(
+    () => detectCapabilities(renderEffectCaps),
+    [renderEffectCaps],
+  );
   const passedCount = capabilities.filter((c) => c.ok).length;
+  const activeTabIndex = Math.max(
+    0,
+    NAV_ITEMS.findIndex((item) => item.id === activeTab),
+  );
 
   return (
     <div className="app-root">
@@ -229,7 +272,7 @@ export function App() {
               <h1>
                 弦律 FretPulse <span className="version">v{APP_VERSION}</span>
               </h1>
-              <p className="subtitle">3D 真实吉他音游 · 离线 SF2 采样 · 毛玻璃/亚克力主题</p>
+              <p className="subtitle">Blender PBR 3D · GeneralUser GS SF3 混音 · RenderEffect 主题</p>
             </div>
           </div>
           <div className="top-actions">
@@ -238,7 +281,7 @@ export function App() {
               className={`chip-toggle appearance-btn ${appearanceOpen ? 'active' : ''}`}
               onClick={() => setAppearanceOpen((v) => !v)}
             >
-              🎨 外观与音色
+              🎨 外观与混音
             </button>
             <span className="badge badge-offset">
               延迟 {Math.round(settings.calibratedOffsetMs)} ms
@@ -255,33 +298,23 @@ export function App() {
             glassBlurPx={settings.glassBlurPx}
             glassOpacity={settings.glassOpacity}
             guitarTone={settings.guitarTone}
+            reverbPreset={settings.reverbPreset}
+            reverbMix={settings.reverbMix}
+            metronomeStyle={settings.metronomeStyle}
             renderEngine={settings.renderEngine}
             graphicsQuality={settings.graphicsQuality}
             onChangeTheme={(theme) => updateSettings({ theme })}
             onChangeBlur={(glassBlurPx) => updateSettings({ glassBlurPx })}
             onChangeOpacity={(glassOpacity) => updateSettings({ glassOpacity })}
             onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+            onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
+            onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
+            onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
             onChangeEngine={(renderEngine) => updateSettings({ renderEngine })}
             onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
             onClose={() => setAppearanceOpen(false)}
           />
         )}
-
-        {/* Desktop top tab bar */}
-        <nav className="tab-bar desktop-tabs" role="tablist" aria-label="功能导航">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === item.id}
-              className={`tab-btn ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
 
         <main className="main-content">
           {activeTab === 'play' && (
@@ -294,6 +327,9 @@ export function App() {
               a4Hz={settings.a4Hz}
               selectedDeviceId={settings.preferredDeviceId}
               guitarTone={settings.guitarTone}
+              reverbPreset={settings.reverbPreset}
+              reverbMix={settings.reverbMix}
+              metronomeStyle={settings.metronomeStyle}
               backingEnabled={settings.backingEnabled}
               backingVolume={settings.backingVolume}
               metronomeVolume={settings.metronomeVolume}
@@ -306,6 +342,9 @@ export function App() {
               onBackToLibrary={() => setActiveTab('library')}
               onGoToCalibration={() => setActiveTab('calibration')}
               onChartLoaded={(c) => setSelectedPlayChart(c)}
+              onChangeReverbPreset={(reverbPreset) => updateSettings({ reverbPreset })}
+              onChangeReverbMix={(reverbMix) => updateSettings({ reverbMix })}
+              onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
               onChangeBackingEnabled={(backingEnabled) => updateSettings({ backingEnabled })}
               onChangeBackingVolume={(backingVolume) => updateSettings({ backingVolume })}
               onChangeMetronomeVolume={(metronomeVolume) => updateSettings({ metronomeVolume })}
@@ -448,19 +487,28 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile portrait fixed bottom glass navigation bar */}
-      <nav className="bottom-nav" aria-label="移动端底部导航">
+      {/* Unified Floating Elliptical Capsule Dock (Desktop & Mobile) */}
+      <nav className="pill-dock" role="tablist" aria-label="页面切换导航">
+        <div
+          className="pill-dock-indicator"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+          }}
+        />
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}
             type="button"
-            className={`bottom-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+            role="tab"
+            aria-selected={activeTab === item.id}
+            className={`pill-dock-btn ${activeTab === item.id ? 'active' : ''}`}
             onClick={() => setActiveTab(item.id)}
           >
-            <span className="bottom-nav-icon" aria-hidden="true">
+            <span className="pill-dock-icon" aria-hidden="true">
               {item.icon}
             </span>
-            <span>{item.shortLabel}</span>
+            <span className="pill-dock-label">{item.label}</span>
           </button>
         ))}
       </nav>

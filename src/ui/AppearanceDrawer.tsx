@@ -1,4 +1,5 @@
-import { GUITAR_TONE_PRESETS, type GuitarToneId } from '../audio';
+import { GUITAR_TONE_PRESETS, type GuitarToneId, type ReverbPresetId } from '../audio';
+import type { MetronomeStyle } from '../game';
 import type { GraphicsQuality, RenderEngineMode, ThemeId } from '../storage';
 
 export interface AppearanceDrawerProps {
@@ -6,22 +7,34 @@ export interface AppearanceDrawerProps {
   glassBlurPx: number;
   glassOpacity: number;
   guitarTone: GuitarToneId;
+  reverbPreset: ReverbPresetId;
+  reverbMix: number;
+  metronomeStyle: MetronomeStyle;
   renderEngine: RenderEngineMode;
   graphicsQuality: GraphicsQuality;
   onChangeTheme: (theme: ThemeId) => void;
   onChangeBlur: (blurPx: number) => void;
   onChangeOpacity: (opacity: number) => void;
   onChangeTone: (tone: GuitarToneId) => void;
+  onChangeReverbPreset: (preset: ReverbPresetId) => void;
+  onChangeReverbMix: (mix: number) => void;
+  onChangeMetronomeStyle: (style: MetronomeStyle) => void;
   onChangeEngine: (engine: RenderEngineMode) => void;
   onChangeQuality: (quality: GraphicsQuality) => void;
   onClose: () => void;
 }
 
 const THEME_CARDS: ReadonlyArray<{ id: ThemeId; name: string; desc: string }> = [
-  { id: 'frosted', name: '毛玻璃 Frosted', desc: '通透冰青玻璃与柔光极光背景' },
-  { id: 'acrylic', name: '亚克力 Acrylic', desc: '微噪点磨砂质感与高光边框' },
-  { id: 'neon', name: '霓虹舞台玻璃', desc: '洋红与青蓝双色舞台折射' },
-  { id: 'studio', name: '深色录音室', desc: '低干扰护眼纯色专业面板' },
+  { id: 'frosted', name: '毛玻璃 Frosted', desc: '大圆角液态冰青玻璃 · 柔和折射光晕' },
+  { id: 'acrylic', name: '亚克力 Acrylic', desc: '利落微噪点磨砂 · 左侧 Fluent 强调竖条' },
+  { id: 'neon', name: '霓虹舞台 Neon', desc: '机甲切角科技边框 · 洋红青蓝发光 HUD' },
+  { id: 'studio', name: '硬件音箱 Studio', desc: '拉丝铝实体面板 · 内凹 LCD 与琥珀指示灯' },
+];
+
+const REVERB_PRESETS: ReadonlyArray<{ id: ReverbPresetId; label: string }> = [
+  { id: 'dry', label: '干声近场' },
+  { id: 'wood', label: '木箱体房' },
+  { id: 'live', label: 'Live 厅堂' },
 ];
 
 export function AppearanceDrawer({
@@ -29,12 +42,18 @@ export function AppearanceDrawer({
   glassBlurPx,
   glassOpacity,
   guitarTone,
+  reverbPreset,
+  reverbMix,
+  metronomeStyle,
   renderEngine,
   graphicsQuality,
   onChangeTheme,
   onChangeBlur,
   onChangeOpacity,
   onChangeTone,
+  onChangeReverbPreset,
+  onChangeReverbMix,
+  onChangeMetronomeStyle,
   onChangeEngine,
   onChangeQuality,
   onClose,
@@ -42,7 +61,7 @@ export function AppearanceDrawer({
   return (
     <section className="panel appearance-drawer" aria-label="外观与音色设置">
       <div className="panel-header">
-        <h2>外观主题、3D 画质与真实吉他音色</h2>
+        <h2>外观主题、3D RenderEffect 与棚级混音台</h2>
         <button type="button" className="btn-secondary" onClick={onClose}>
           收起
         </button>
@@ -88,7 +107,7 @@ export function AppearanceDrawer({
         </label>
 
         <label className="control-field">
-          <span>真实吉他采样音色（离线 SF2）</span>
+          <span>真实吉他采样（GeneralUser GS SF3）</span>
           <select
             value={guitarTone}
             onChange={(e) => onChangeTone(e.target.value as GuitarToneId)}
@@ -102,7 +121,55 @@ export function AppearanceDrawer({
         </label>
 
         <label className="control-field">
-          <span>游玩引擎与画质</span>
+          <span>箱体空间混响预设</span>
+          <div className="inline-toggle-pair">
+            {REVERB_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`chip-toggle ${reverbPreset === preset.id ? 'active' : ''}`}
+                onClick={() => onChangeReverbPreset(preset.id)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </label>
+
+        <label className="control-field">
+          <span>混响干湿比：{Math.round(reverbMix * 100)}%</span>
+          <input
+            type="range"
+            min={0}
+            max={0.85}
+            step={0.02}
+            value={reverbMix}
+            onChange={(e) => onChangeReverbMix(Number(e.target.value))}
+          />
+        </label>
+
+        <label className="control-field">
+          <span>节拍律动模式</span>
+          <div className="inline-toggle-pair">
+            <button
+              type="button"
+              className={`chip-toggle ${metronomeStyle === 'drums' ? 'active' : ''}`}
+              onClick={() => onChangeMetronomeStyle('drums')}
+            >
+              真实鼓组
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${metronomeStyle === 'click' ? 'active' : ''}`}
+              onClick={() => onChangeMetronomeStyle('click')}
+            >
+              清脆节拍
+            </button>
+          </div>
+        </label>
+
+        <label className="control-field">
+          <span>游玩引擎与后处理画质</span>
           <div className="inline-toggle-pair">
             <button
               type="button"
@@ -123,7 +190,7 @@ export function AppearanceDrawer({
               className={`chip-toggle ${graphicsQuality === 'high' ? 'active' : ''}`}
               onClick={() => onChangeQuality(graphicsQuality === 'high' ? 'eco' : 'high')}
             >
-              {graphicsQuality === 'high' ? '高画质' : '省电模式'}
+              {graphicsQuality === 'high' ? '高画质 Bloom' : '省电模式'}
             </button>
           </div>
         </label>

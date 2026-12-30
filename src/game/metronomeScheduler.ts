@@ -1,11 +1,16 @@
 import { scheduleClick } from '../audio/clickSynth';
+import { realGuitarPlayer } from '../audio/realGuitarPlayer';
 import { tickToMs } from '../chart/tempoMap';
 import type { TempoEvent, TimeSignatureEvent } from '../chart/types';
+
+export type MetronomeStyle = 'click' | 'drums';
 
 export interface ScheduledBeat {
   tick: number;
   songMs: number;
   isDownbeat: boolean;
+  beatInBar: number;
+  beatsInBar: number;
 }
 
 export function buildBeatGrid(
@@ -37,6 +42,8 @@ export function buildBeatGrid(
         tick: cursorTick,
         songMs,
         isDownbeat: b === 0,
+        beatInBar: b,
+        beatsInBar,
       });
       cursorTick += beatTicks;
     }
@@ -46,12 +53,13 @@ export function buildBeatGrid(
 }
 
 /**
- * Lookahead metronome scheduler anchored to AudioContext.currentTime.
+ * Lookahead metronome / real GeneralUser GS drum groove scheduler anchored to AudioContext.currentTime.
  */
 export class MetronomeScheduler {
   private beats: ScheduledBeat[] = [];
   private nextIndex = 0;
   private enabled = true;
+  private style: MetronomeStyle = 'drums';
 
   setBeats(beats: readonly ScheduledBeat[]): void {
     this.beats = [...beats];
@@ -60,6 +68,10 @@ export class MetronomeScheduler {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+  }
+
+  setStyle(style: MetronomeStyle): void {
+    this.style = style;
   }
 
   resetToSongMs(songMs: number): void {
@@ -87,7 +99,38 @@ export class MetronomeScheduler {
 
       if (beat.songMs >= currentSongMs - 30) {
         const deltaRealSec = Math.max(0, (beat.songMs - currentSongMs) / (1000 * safeSpeed));
-        scheduleClick(ctx, ctx.currentTime + deltaRealSec, beat.isDownbeat, volume);
+        const whenSec = ctx.currentTime + deltaRealSec;
+
+        if (this.style === 'drums' && realGuitarPlayer.isLoaded()) {
+          const isKick = beat.isDownbeat || (beat.beatsInBar === 4 && beat.beatInBar === 2);
+          const isSnare =
+            (beat.beatsInBar === 4 && (beat.beatInBar === 1 || beat.beatInBar === 3)) ||
+            (beat.beatsInBar === 3 && beat.beatInBar === 2);
+
+          let playedDrum = false;
+          if (isKick) {
+            playedDrum = realGuitarPlayer.scheduleDrumHit(ctx, 36, whenSec, volume * (beat.isDownbeat ? 0.95 : 0.8)) || playedDrum;
+          }
+          if (isSnare) {
+            playedDrum = realGuitarPlayer.scheduleDrumHit(ctx, 38, whenSec, volume * 0.78) || playedDrum;
+          }
+          playedDrum = realGuitarPlayer.scheduleDrumHit(ctx, 42, whenSec, volume * (beat.isDownbeat ? 0.56 : 0.44)) || playedDrum;
+
+          const nextBeat = this.beats[this.nextIndex + 1];
+          if (nextBeat) {
+            const gapMs = nextBeat.songMs - beat.songMs;
+            if (gapMs >= 320 && gapMs <= 1600) {
+              const halfSec = gapMs / (2000 * safeSpeed);
+              realGuitarPlayer.scheduleDrumHit(ctx, 42, whenSec + halfSec, volume * 0.28);
+            }
+          }
+
+          if (!playedDrum) {
+            scheduleClick(ctx, whenSec, beat.isDownbeat, volume);
+          }
+        } else {
+          scheduleClick(ctx, whenSec, beat.isDownbeat, volume);
+        }
       }
       this.nextIndex += 1;
     }
