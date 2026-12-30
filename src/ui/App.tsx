@@ -23,7 +23,7 @@ interface MilestoneCard {
   summary: string;
 }
 
-const REPO_URL = 'https://github.com/AutumnRainLF/guitar-rhythm';
+const REPO_URL = 'https://github.com/AutumnRainLF/FretPulse';
 
 const MILESTONES: readonly MilestoneCard[] = [
   {
