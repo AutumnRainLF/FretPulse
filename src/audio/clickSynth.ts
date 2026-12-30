@@ -90,12 +90,12 @@ export function playJudgeFeedbackSfx(
   const gain = ctx.createGain();
 
   if (grade === 'miss') {
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, t0);
-    osc.frequency.exponentialRampToValueAtTime(85, t0 + 0.09);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(130, t0);
+    osc.frequency.exponentialRampToValueAtTime(82, t0 + 0.095);
     gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.linearRampToValueAtTime(0.09 * safeVol, t0 + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.1);
+    gain.gain.linearRampToValueAtTime(0.1 * safeVol, t0 + 0.008);
+    gain.gain.linearRampToValueAtTime(0.0001, t0 + 0.1);
   } else {
     osc.type = 'sine';
     const freq = grade === 'perfect' ? 1046.5 : grade === 'great' ? 880 : 659.25;

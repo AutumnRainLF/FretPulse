@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MicCaptureController,
   realGuitarPlayer,
@@ -23,6 +23,17 @@ import {
 } from '../storage';
 import { AppearanceDrawer } from './AppearanceDrawer';
 import { CalibrationPanel } from './CalibrationPanel';
+import {
+  IconBook,
+  IconExternal,
+  IconGauge,
+  IconGuitar,
+  IconPalette,
+  IconTimer,
+  IconTrash,
+  IconTrophy,
+  type IconProps,
+} from './Icons';
 import { LibraryPage } from './LibraryPage';
 import { PlayPage } from './PlayPage';
 import { TunerPage } from './TunerPage';
@@ -38,12 +49,17 @@ interface CapabilityCheck {
 
 const REPO_URL = 'https://github.com/AutumnRainLF/FretPulse';
 
-const NAV_ITEMS: ReadonlyArray<{ id: TabId; label: string; shortLabel: string; icon: string }> = [
-  { id: 'play', label: '演奏', shortLabel: '演奏', icon: '🎸' },
-  { id: 'library', label: '曲库', shortLabel: '曲库', icon: '🎼' },
-  { id: 'tuner', label: '调音', shortLabel: '调音', icon: '🎛' },
-  { id: 'calibration', label: '校准', shortLabel: '校准', icon: '⏱' },
-  { id: 'overview', label: '档案', shortLabel: '档案', icon: '🏆' },
+const NAV_ITEMS: ReadonlyArray<{
+  id: TabId;
+  label: string;
+  shortLabel: string;
+  Icon: ComponentType<IconProps>;
+}> = [
+  { id: 'play', label: '演奏', shortLabel: '演奏', Icon: IconGuitar },
+  { id: 'library', label: '曲库', shortLabel: '曲库', Icon: IconBook },
+  { id: 'tuner', label: '调音', shortLabel: '调音', Icon: IconGauge },
+  { id: 'calibration', label: '校准', shortLabel: '校准', Icon: IconTimer },
+  { id: 'overview', label: '档案', shortLabel: '档案', Icon: IconTrophy },
 ];
 
 function detectCapabilities(renderEffectCaps: RenderEffectCapabilities | null): CapabilityCheck[] {
@@ -74,7 +90,7 @@ function detectCapabilities(renderEffectCaps: RenderEffectCapabilities | null): 
     ? `API ${renderEffectCaps.sdkInt} 原生 RenderEffect 已启用（跨窗模糊 ${renderEffectCaps.crossWindowBlurEnabled ? 'ON' : '系统关闭'}）`
     : isCapacitorNative
       ? 'Android API < 31，自动回退至 CSS backdrop-filter'
-      : 'Web 模式使用 Three.js Bloom + CSS RenderEffect 滤镜';
+      : 'Web 模式使用 Three.js 柔光 Bloom + CSS RenderEffect 滤镜';
 
   return [
     {
@@ -99,13 +115,13 @@ function detectCapabilities(renderEffectCaps: RenderEffectCapabilities | null): 
       id: 'webgl',
       label: 'WebGL 3D',
       ok: hasWebGL,
-      detail: hasWebGL ? 'Three.js + Blender PBR + Bloom 引擎可用' : '将自动降级为 2D Canvas 轨道',
+      detail: hasWebGL ? 'Three.js + Blender PBR 贴图 + 柔光 Bloom 可用' : '将自动降级为 2D Canvas 轨道',
     },
     {
       id: 'audio-ctx',
       label: 'AudioContext',
       ok: hasAudioContext,
-      detail: hasAudioContext ? 'Web Audio + GeneralUser GS SF3 混音总线可用' : '浏览器不支持 AudioContext',
+      detail: hasAudioContext ? 'Web Audio + GeneralUser GS SF3 洁净混音可用' : '浏览器不支持 AudioContext',
     },
     {
       id: 'worklet',
@@ -134,6 +150,7 @@ export function App() {
   const [settings, setSettings] = useState(() => loadAudioSettings());
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [isMicRunning, setIsMicRunning] = useState(false);
+  const [isPlayingActive, setIsPlayingActive] = useState(false);
   const [captureMode, setCaptureMode] = useState<CaptureMode | null>(null);
   const [sampleRate, setSampleRate] = useState(48000);
   const [micError, setMicError] = useState<string | null>(null);
@@ -252,9 +269,10 @@ export function App() {
     0,
     NAV_ITEMS.findIndex((item) => item.id === activeTab),
   );
+  const immersiveActive = activeTab === 'play' && isPlayingActive && settings.immersivePlay;
 
   return (
-    <div className="app-root">
+    <div className={`app-root ${immersiveActive ? 'immersive-active' : ''}`}>
       {/* Ambient aurora backdrop so Frosted Glass & Acrylic panels visibly refract light */}
       <div className="ambient-bg" aria-hidden="true">
         <div className="orb orb-1" />
@@ -272,7 +290,7 @@ export function App() {
               <h1>
                 弦律 FretPulse <span className="version">v{APP_VERSION}</span>
               </h1>
-              <p className="subtitle">Blender PBR 3D · GeneralUser GS SF3 混音 · RenderEffect 主题</p>
+              <p className="subtitle">Blender PBR 3D · 洁净 SF3 混音 · 自适应主题按键</p>
             </div>
           </div>
           <div className="top-actions">
@@ -281,18 +299,21 @@ export function App() {
               className={`chip-toggle appearance-btn ${appearanceOpen ? 'active' : ''}`}
               onClick={() => setAppearanceOpen((v) => !v)}
             >
-              🎨 外观与混音
+              <span className="status-led" aria-hidden="true" />
+              <IconPalette size={15} />
+              外观与混音
             </button>
             <span className="badge badge-offset">
               延迟 {Math.round(settings.calibratedOffsetMs)} ms
             </span>
             <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
+              <IconExternal size={14} />
               GitHub
             </a>
           </div>
         </header>
 
-        {appearanceOpen && (
+        {appearanceOpen && !immersiveActive && (
           <AppearanceDrawer
             theme={settings.theme}
             glassBlurPx={settings.glassBlurPx}
@@ -303,6 +324,8 @@ export function App() {
             metronomeStyle={settings.metronomeStyle}
             renderEngine={settings.renderEngine}
             graphicsQuality={settings.graphicsQuality}
+            cameraPreset={settings.cameraPreset}
+            immersivePlay={settings.immersivePlay}
             onChangeTheme={(theme) => updateSettings({ theme })}
             onChangeBlur={(glassBlurPx) => updateSettings({ glassBlurPx })}
             onChangeOpacity={(glassOpacity) => updateSettings({ glassOpacity })}
@@ -312,6 +335,8 @@ export function App() {
             onChangeMetronomeStyle={(metronomeStyle) => updateSettings({ metronomeStyle })}
             onChangeEngine={(renderEngine) => updateSettings({ renderEngine })}
             onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+            onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
+            onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
             onClose={() => setAppearanceOpen(false)}
           />
         )}
@@ -336,6 +361,8 @@ export function App() {
               sfxVolume={settings.sfxVolume}
               renderEngine={settings.renderEngine}
               graphicsQuality={settings.graphicsQuality}
+              cameraPreset={settings.cameraPreset}
+              immersivePlay={settings.immersivePlay}
               theme={settings.theme}
               onStartMic={handleStartMic}
               subscribeFrames={subscribeFrames}
@@ -351,6 +378,9 @@ export function App() {
               onChangeSfxVolume={(sfxVolume) => updateSettings({ sfxVolume })}
               onChangeRenderEngine={(renderEngine) => updateSettings({ renderEngine })}
               onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+              onChangeCameraPreset={(cameraPreset) => updateSettings({ cameraPreset })}
+              onChangeImmersivePlay={(immersivePlay) => updateSettings({ immersivePlay })}
+              onPlayingStateChange={setIsPlayingActive}
               onRecordSaved={handleRecordSaved}
               errorMsg={micError}
             />
@@ -418,6 +448,7 @@ export function App() {
                         className="btn-secondary btn-danger-outline"
                         onClick={() => void clearPracticeRecords().then(refreshRecords)}
                       >
+                        <IconTrash size={14} />
                         清空档案
                       </button>
                     )}
@@ -487,7 +518,7 @@ export function App() {
         </main>
       </div>
 
-      {/* Unified Floating Elliptical Capsule Dock (Desktop & Mobile) */}
+      {/* Unified Floating Elliptical Capsule Dock (Desktop & Mobile) with crisp SVG Icons */}
       <nav className="pill-dock" role="tablist" aria-label="页面切换导航">
         <div
           className="pill-dock-indicator"
@@ -496,19 +527,17 @@ export function App() {
             transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
           }}
         />
-        {NAV_ITEMS.map((item) => (
+        {NAV_ITEMS.map(({ id, label, Icon }) => (
           <button
-            key={item.id}
+            key={id}
             type="button"
             role="tab"
-            aria-selected={activeTab === item.id}
-            className={`pill-dock-btn ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
+            aria-selected={activeTab === id}
+            className={`pill-dock-btn ${activeTab === id ? 'active' : ''}`}
+            onClick={() => setActiveTab(id)}
           >
-            <span className="pill-dock-icon" aria-hidden="true">
-              {item.icon}
-            </span>
-            <span className="pill-dock-label">{item.label}</span>
+            <Icon size={17} className="pill-dock-icon" />
+            <span className="pill-dock-label">{label}</span>
           </button>
         ))}
       </nav>

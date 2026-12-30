@@ -24,6 +24,8 @@ export interface Sf2SampleZone {
   sampleId: number;
   keyLow: number;
   keyHigh: number;
+  velLow: number;
+  velHigh: number;
   rootKey: number;
   coarseTune: number;
   fineTune: number;
@@ -78,7 +80,7 @@ function readAscii(dv: DataView, off: number, len: number): string {
   return out.trim();
 }
 
-function timecentsToSeconds(tc: number | undefined, fallback = 0.25): number {
+function timecentsToSeconds(tc: number | undefined, fallback = 0.28): number {
   if (tc === undefined || !Number.isFinite(tc)) return fallback;
   return Math.max(0.03, Math.min(4.0, Math.pow(2, tc / 1200)));
 }
@@ -104,7 +106,7 @@ function toInt16(u16: number | undefined): number {
   return u16 >= 0x8000 ? u16 - 0x10000 : u16;
 }
 
-function parseKeyRange(raw: number | undefined): [number, number] {
+function parseByteRange(raw: number | undefined): [number, number] {
   if (raw === undefined) return [0, 127];
   const low = raw & 0xff;
   const high = (raw >> 8) & 0xff;
@@ -268,7 +270,8 @@ export function parseSf2Bank(
       if (instId >= instRecordCount) continue;
 
       const pMerged: GenMap = { ...presetGlobal, ...pGens };
-      const [pKeyLow, pKeyHigh] = parseKeyRange(pMerged[43]);
+      const [pKeyLow, pKeyHigh] = parseByteRange(pMerged[43]);
+      const [pVelLow, pVelHigh] = parseByteRange(pMerged[44]);
       const pCoarse = toInt16(pMerged[51]);
       const pFine = toInt16(pMerged[52]);
       const pPan = pMerged[17] !== undefined ? toInt16(pMerged[17]) : 0;
@@ -292,10 +295,15 @@ export function parseSf2Bank(
         }
 
         const merged: GenMap = { ...instGlobal, ...iGens };
-        const [iKeyLow, iKeyHigh] = parseKeyRange(merged[43]);
+        const [iKeyLow, iKeyHigh] = parseByteRange(merged[43]);
         const keyLow = Math.max(pKeyLow, iKeyLow);
         const keyHigh = Math.min(pKeyHigh, iKeyHigh);
         if (keyLow > keyHigh) continue;
+
+        const [iVelLow, iVelHigh] = parseByteRange(merged[44]);
+        const velLow = Math.max(pVelLow, iVelLow);
+        const velHigh = Math.min(pVelHigh, iVelHigh);
+        if (velLow > velHigh) continue;
 
         const sample = getSample(sampleId);
         if (!sample) continue;
@@ -326,6 +334,8 @@ export function parseSf2Bank(
           sampleId,
           keyLow,
           keyHigh,
+          velLow,
+          velHigh,
           rootKey,
           coarseTune,
           fineTune,
@@ -351,34 +361,68 @@ export function parseSf2Bank(
   return { samples: sampleCache, presets };
 }
 
+function deduplicateZones(zones: readonly Sf2SampleZone[]): Sf2SampleZone[] {
+  const seen = new Set<string>();
+  const out: Sf2SampleZone[] = [];
+  for (const z of zones) {
+    const key = `${z.sampleId}:${Math.round(z.pan * 100)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(z);
+  }
+  return out;
+}
+
 /**
- * Returns ALL zones covering the given MIDI key (preserving stereo L/R sample pairs).
+ * Returns deduplicated zones covering the given MIDI key & velocity (preserving true stereo L/R
+ * sample pairs while preventing duplicate velocity layers from stacking and phase-clipping).
  */
 export function findZonesForMidi(
   bank: Sf2Bank,
   preset: number,
   midi: number,
   bankNum = 0,
+  velocity = 96,
 ): Sf2SampleZone[] {
   const zones = bank.presets.get(makePresetKey(bankNum, preset));
   if (!zones || zones.length === 0) return [];
 
-  const target = Math.round(midi);
-  const exact = zones.filter((z) => target >= z.keyLow && target <= z.keyHigh);
-  if (exact.length > 0) return exact;
+  const targetKey = Math.round(midi);
+  const targetVel = Math.max(0, Math.min(127, Math.round(velocity)));
 
-  // Fallback to closest key-range zone if outside programmed key range
-  let best = zones[0];
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (const z of zones) {
-    const center = (z.keyLow + z.keyHigh) / 2;
-    const dist = Math.abs(target - center);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = z;
+  let keyMatched = zones.filter((z) => targetKey >= z.keyLow && targetKey <= z.keyHigh);
+  if (keyMatched.length === 0) {
+    let bestKeyDist = Number.POSITIVE_INFINITY;
+    for (const z of zones) {
+      const center = (z.keyLow + z.keyHigh) / 2;
+      const dist = Math.abs(targetKey - center);
+      if (dist < bestKeyDist) {
+        bestKeyDist = dist;
+      }
     }
+    keyMatched = zones.filter((z) => {
+      const center = (z.keyLow + z.keyHigh) / 2;
+      return Math.abs(Math.abs(targetKey - center) - bestKeyDist) < 0.01;
+    });
   }
-  return [best];
+
+  let velMatched = keyMatched.filter((z) => targetVel >= z.velLow && targetVel <= z.velHigh);
+  if (velMatched.length === 0) {
+    let bestVelDist = Number.POSITIVE_INFINITY;
+    for (const z of keyMatched) {
+      const center = (z.velLow + z.velHigh) / 2;
+      const dist = Math.abs(targetVel - center);
+      if (dist < bestVelDist) {
+        bestVelDist = dist;
+      }
+    }
+    velMatched = keyMatched.filter((z) => {
+      const center = (z.velLow + z.velHigh) / 2;
+      return Math.abs(Math.abs(targetVel - center) - bestVelDist) < 0.01;
+    });
+  }
+
+  return deduplicateZones(velMatched);
 }
 
 export function findZoneForMidi(
@@ -386,6 +430,7 @@ export function findZoneForMidi(
   preset: number,
   midi: number,
   bankNum = 0,
+  velocity = 96,
 ): Sf2SampleZone | null {
-  return findZonesForMidi(bank, preset, midi, bankNum)[0] ?? null;
+  return findZonesForMidi(bank, preset, midi, bankNum, velocity)[0] ?? null;
 }

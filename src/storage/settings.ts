@@ -2,6 +2,7 @@ import { DEFAULT_OFFSET_MS_ANDROID, DEFAULT_OFFSET_MS_DESKTOP } from '../audio/m
 import type { ReverbPresetId } from '../audio/guitarMixerBus';
 import type { GuitarToneId } from '../audio/realGuitarPlayer';
 import type { MetronomeStyle } from '../game/metronomeScheduler';
+import type { CameraAnglePreset } from '../render/highway3dRenderer';
 
 export type ThemeId = 'frosted' | 'acrylic' | 'neon' | 'studio';
 export type RenderEngineMode = '3d' | '2d';
@@ -23,6 +24,8 @@ export const STORAGE_KEYS = {
   sfxVolume: 'fretpulse.sfxVolume',
   renderEngine: 'fretpulse.renderEngine',
   graphicsQuality: 'fretpulse.graphicsQuality',
+  cameraPreset: 'fretpulse.cameraPreset',
+  immersivePlay: 'fretpulse.immersivePlay',
   theme: 'fretpulse.theme',
   glassBlurPx: 'fretpulse.glassBlurPx',
   glassOpacity: 'fretpulse.glassOpacity',
@@ -43,6 +46,8 @@ export interface UserAudioSettings {
   sfxVolume: number;
   renderEngine: RenderEngineMode;
   graphicsQuality: GraphicsQuality;
+  cameraPreset: CameraAnglePreset;
+  immersivePlay: boolean;
   theme: ThemeId;
   glassBlurPx: number;
   glassOpacity: number;
@@ -79,7 +84,7 @@ function defaultSettings(): UserAudioSettings {
     preferredDeviceId: null,
     guitarTone: 'steel',
     reverbPreset: 'wood',
-    reverbMix: 0.32,
+    reverbMix: 0.28,
     metronomeStyle: 'drums',
     backingEnabled: true,
     backingVolume: 0.65,
@@ -87,6 +92,8 @@ function defaultSettings(): UserAudioSettings {
     sfxVolume: 0.45,
     renderEngine: '3d',
     graphicsQuality: 'high',
+    cameraPreset: 'standard',
+    immersivePlay: true,
     theme: 'frosted',
     glassBlurPx: 18,
     glassOpacity: 0.68,
@@ -132,6 +139,14 @@ export function loadAudioSettings(): UserAudioSettings {
   const graphicsQuality: GraphicsQuality =
     rawQuality === 'high' || rawQuality === 'eco' ? rawQuality : defaults.graphicsQuality;
 
+  const rawCam = storage.getItem(STORAGE_KEYS.cameraPreset);
+  const cameraPreset: CameraAnglePreset =
+    rawCam === 'standard' || rawCam === 'overhead' || rawCam === 'pov'
+      ? rawCam
+      : defaults.cameraPreset;
+
+  const rawImmersive = storage.getItem(STORAGE_KEYS.immersivePlay);
+
   const rawTheme = storage.getItem(STORAGE_KEYS.theme);
   const theme: ThemeId =
     rawTheme === 'frosted' || rawTheme === 'acrylic' || rawTheme === 'neon' || rawTheme === 'studio'
@@ -156,6 +171,8 @@ export function loadAudioSettings(): UserAudioSettings {
     sfxVolume: rawSfxVol !== null ? clamp(Number(rawSfxVol), 0, 1, defaults.sfxVolume) : defaults.sfxVolume,
     renderEngine,
     graphicsQuality,
+    cameraPreset,
+    immersivePlay: rawImmersive === null ? defaults.immersivePlay : rawImmersive === '1',
     theme,
     glassBlurPx: rawBlur !== null ? clamp(Number(rawBlur), 4, 32, defaults.glassBlurPx) : defaults.glassBlurPx,
     glassOpacity: rawOpacity !== null ? clamp(Number(rawOpacity), 0.35, 0.92, defaults.glassOpacity) : defaults.glassOpacity,
@@ -184,6 +201,8 @@ export function saveAudioSettings(partial: Partial<UserAudioSettings>): UserAudi
     storage.setItem(STORAGE_KEYS.sfxVolume, String(next.sfxVolume));
     storage.setItem(STORAGE_KEYS.renderEngine, next.renderEngine);
     storage.setItem(STORAGE_KEYS.graphicsQuality, next.graphicsQuality);
+    storage.setItem(STORAGE_KEYS.cameraPreset, next.cameraPreset);
+    storage.setItem(STORAGE_KEYS.immersivePlay, next.immersivePlay ? '1' : '0');
     storage.setItem(STORAGE_KEYS.theme, next.theme);
     storage.setItem(STORAGE_KEYS.glassBlurPx, String(next.glassBlurPx));
     storage.setItem(STORAGE_KEYS.glassOpacity, String(next.glassOpacity));

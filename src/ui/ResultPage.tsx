@@ -1,4 +1,5 @@
 import type { GameStatsSnapshot } from '../game';
+import { IconBook, IconRestart, IconTimer } from './Icons';
 
 export interface ResultPageProps {
   title: string;
@@ -143,6 +144,7 @@ export function ResultPage({
               ），建议重新运行延迟校准向导。
             </div>
             <button type="button" className="btn-secondary" onClick={onGoToCalibration}>
+              <IconTimer size={14} />
               前往延迟校准
             </button>
           </div>
@@ -150,10 +152,12 @@ export function ResultPage({
 
         <div className="result-actions">
           <button type="button" className="btn-primary" onClick={onRetry}>
-            再弹一次 (Retry)
+            <IconRestart size={15} />
+            再弹一次
           </button>
           <button type="button" className="btn-secondary" onClick={onBackToLibrary}>
-            返回曲库 (Library)
+            <IconBook size={15} />
+            返回曲库
           </button>
         </div>
       </section>

@@ -18,6 +18,7 @@ import {
 import { AdaptiveNoiseGate, dbFsToRms, rmsToDbFs } from '../dsp/preprocess';
 import { GuitarPitchDetector } from '../dsp/pitchDetector';
 import type { GuitarStringSpec, PitchEstimate } from '../dsp/types';
+import { IconMic, IconMicOff, IconVolume } from './Icons';
 import { SignalMonitorCanvas } from './SignalMonitorCanvas';
 
 export interface TunerPageProps {
@@ -241,6 +242,7 @@ export function TunerPage({
             className={`btn-primary ${isMicRunning ? 'btn-stop' : ''}`}
             onClick={() => (isMicRunning ? void onStopMic() : void onStartMic(selectedDeviceId))}
           >
+            {isMicRunning ? <IconMicOff size={15} /> : <IconMic size={15} />}
             {isMicRunning ? '停止麦克风监听' : '开始麦克风监听'}
           </button>
 
@@ -394,6 +396,7 @@ export function TunerPage({
                   className="tone-btn"
                   onClick={() => void handlePlayReference(s.midi)}
                 >
+                  <IconVolume size={13} />
                   试听标准音
                 </button>
               </div>

@@ -13,4 +13,8 @@ export {
   type ChordDiagramLayout,
 } from './fretOverlay';
 
-export { Highway3DRenderer, type Highway3DRenderParams } from './highway3dRenderer';
+export {
+  Highway3DRenderer,
+  type CameraAnglePreset,
+  type Highway3DRenderParams,
+} from './highway3dRenderer';

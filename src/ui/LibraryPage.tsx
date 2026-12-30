@@ -19,6 +19,7 @@ import {
   saveChart,
   type ChartBestRecord,
 } from '../storage';
+import { IconCheck, IconPlay, IconTrash, IconUpload, IconVolume } from './Icons';
 
 const STRING_LABELS = ['1e', '2B', '3G', '4D', '5A', '6E'] as const;
 
@@ -386,13 +387,16 @@ export function LibraryPage({
                   className="btn-primary"
                   onClick={() => onSelectPlayChart(activeChart)}
                 >
-                  开始演奏 ▶
+                  <IconPlay size={15} />
+                  开始演奏
                 </button>
               )}
               <button type="button" className="btn-secondary" onClick={handleExportJson}>
+                <IconUpload size={14} />
                 导出 .gchart.json
               </button>
               <button type="button" className="btn-secondary" onClick={() => void handleSaveCurrent()}>
+                <IconCheck size={14} />
                 保存到本地曲库
               </button>
             </div>
@@ -469,6 +473,7 @@ export function LibraryPage({
               className={`btn-primary ${isPreviewing ? 'btn-stop' : ''}`}
               onClick={() => (isPreviewing ? stopPreview() : void handleStartPreview())}
             >
+              <IconVolume size={15} />
               {isPreviewing ? '停止试听' : '真实吉他试听（前 16s）'}
             </button>
 
@@ -578,6 +583,7 @@ export function LibraryPage({
                       className="btn-primary"
                       onClick={() => onSelectPlayChart(item)}
                     >
+                      <IconPlay size={14} />
                       演奏
                     </button>
                   )}
@@ -595,6 +601,7 @@ export function LibraryPage({
                       void deleteChart(item.id).then(refreshSaved);
                     }}
                   >
+                    <IconTrash size={14} />
                     删除
                   </button>
                 </div>

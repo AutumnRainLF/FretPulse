@@ -13,16 +13,16 @@
   - **Guitar Pro**：`.gp` / `.gpx` / `.gp5` / `.gp4` / `.gp3`（保留六线谱弦品、调弦、Tempo Map 与拍号）。
   - **MusicXML / MIDI**：`.xml` / `.mxl` / `.mid`（通用乐谱与节拍标准，MIDI 自动通过动态规划优化弦品指法）。
   - **ASCII 六线谱 / ChordPro**：`.txt` / `.cho` / `.chordpro`（轻量文本吉他谱与和弦伴奏谱）。
-- **真实吉他音频采样与棚级混音（100% 离线 GeneralUser GS SF3）**：
-  - 内置 `default.sf3`（GeneralUser GS 2.0.3，4.31 MB，支持 Ogg Vorbis 立体声双区采样与鼓组）及纯 TS SF2/SF3 解析器。
-  - **独立混音总线 (`GuitarMixerBus`)**：木吉他高通 + 480Hz 去闷 + 5kHz 空气感 + 压缩；电吉他非对称电子管软削波 + 4x12 箱体 EQ；程序化木箱体与房间立体声卷积混响（`dry` / `wood` / `live` 三档 + 干湿比滑块）；每弦立体声声像分布。
-  - **双模式节拍器**：支持在清脆滴答声 (`click`) 与 GeneralUser GS **真实鼓组律动 (`drums`)**（底鼓/军鼓/闭镲 + 八分音符律动）间自由切换。
-- **Blender PBR 3D 吉他指板引擎与 RenderEffect**：
-  - 通过无头 **Blender 4.5 LTS (`bpy`)** 生成并导出轻量化 PBR `.glb` 资产：`guitar_neck.glb`（倒角玫瑰木指板、米色包边、骨质琴枕、珍珠贝梯形品记、双线圈拾音器与铬金属琴桥）、`note_gem.glb`（倒角六角拨片音符块）、`chord_bar.glb`（倒角和弦横条）。
-  - Three.js 启用 `ACESFilmicToneMapping` + `RoomEnvironment` IBL 环境反射 + `EffectComposer` / `UnrealBloomPass` 发光后处理（省电模式自动旁路）；Android API 31+ 原生集成 `RenderEffectPlugin`（窗体背景模糊与内容模糊能力检测）。
-- **竖屏移动端、差异化主题与底部椭圆胶囊 Dock**：
-  - Android 端默认 **竖屏模式（`sensorPortrait`）**；桌面端与移动端统一移除顶部矩形标签栏，改为底部居中的 **椭圆胶囊悬浮 Dock**（带平滑滑动高亮指示器）。
-  - 4 套主题不仅改配色，还改变模块结构外观：**毛玻璃 (Frosted)**（大圆角液态冰青玻璃）、**亚克力 (Acrylic)**（微噪点磨砂 + 左侧 Fluent 强调竖条）、**霓虹舞台 (Neon)**（机甲切角边框 + 发光 HUD）、**硬件音箱 (Studio)**（拉丝铝实体面板 + 内凹 LCD + 琥珀 LED，零模糊）。
+- **真实吉他音频采样与洁净棚级混音（100% 离线 GeneralUser GS SF3）**：
+  - 内置 `default.sf3`（GeneralUser GS 2.0.3，4.31 MB）及纯 TS SF2/SF3 解析器，支持 **力度层 (`velRange`) 过滤去重**，彻底消除尼龙/清音 4× 叠层相位噪点。
+  - **洁净混音总线 (`GuitarMixerBus`)**：木吉他/电吉他低通抗嘶声整形、移除过载吉他二次 `WaveShaper` 硬削波；稀疏丝绒噪声 + 两极渐进低通阻尼木箱体卷积混响（`dry` / `wood` / `live` + 干湿比滑块）；禁用 SF3 有损短循环改用自然平滑衰减包络，加入拨弦微失谐/力度人性化。
+  - **双模式节拍器**：支持清脆滴答声 (`click`) 与 GeneralUser GS **真实鼓组律动 (`drums`)**（底鼓/军鼓/闭镲 + 八分音符律动）。
+- **Blender 离线烘焙 PBR 3D 引擎、柔光布光与多视角预设**：
+  - 无头 **Blender 4.5 LTS (`bpy` + `numpy`)** 烘焙并打包玫瑰木反照率/法线/粗糙度与拉丝金属粗糙度贴图至 `guitar_neck.glb`（823 KB），搭配 `note_gem.glb`、`chord_bar.glb`。
+  - 柔化电影级三点布光（低曝光 `0.86`、克制环境反射 `0.34`、高阈值柔和 Bloom `0.90`），消除刺眼反光；支持 **标准斜视 / 俯视练琴 / 第一人称** 三档视角平滑切换与 **沉浸演奏模式**（开弹自动收起顶栏放大指板）。
+- **四主题自适应按键系统 (Scheme D) 与底部椭圆胶囊 Dock**：
+  - 全站统一替换为精致线性 SVG 图标；按键造型随 4 套主题联动变形（Frosted 液态胶囊 / Acrylic 利落左竖条 / Neon 机甲切角 / Studio 拉丝金属效果器 + 发光 LED 开关灯）。
+  - 桌面端与移动端统一采用底部居中的 **椭圆胶囊悬浮 Dock**，带平滑滑动高亮指示器与 Android API 31+ 原生 `RenderEffectPlugin`。
 - **丰富练琴内容与成绩档案**：
   - 6 套内置示例曲目（E 小调入门 Riff、1-2-3-4 爬格子热身、民谣分解和弦、摇滚强力和弦 Riff、C-G-Am-F 流行和弦、变速变拍 MusicXML）。
   - IndexedDB 本地记录每次练琴成绩，自动统计每首曲目的最高分、最佳准确率与最大连击纪录。

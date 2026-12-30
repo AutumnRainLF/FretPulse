@@ -1,6 +1,17 @@
 import { GUITAR_TONE_PRESETS, type GuitarToneId, type ReverbPresetId } from '../audio';
 import type { MetronomeStyle } from '../game';
+import type { CameraAnglePreset } from '../render';
 import type { GraphicsQuality, RenderEngineMode, ThemeId } from '../storage';
+import {
+  IconCamera,
+  IconCube,
+  IconDrum,
+  IconLayers,
+  IconMaximize,
+  IconMetronome,
+  IconMinimize,
+  IconSpark,
+} from './Icons';
 
 export interface AppearanceDrawerProps {
   theme: ThemeId;
@@ -12,6 +23,8 @@ export interface AppearanceDrawerProps {
   metronomeStyle: MetronomeStyle;
   renderEngine: RenderEngineMode;
   graphicsQuality: GraphicsQuality;
+  cameraPreset: CameraAnglePreset;
+  immersivePlay: boolean;
   onChangeTheme: (theme: ThemeId) => void;
   onChangeBlur: (blurPx: number) => void;
   onChangeOpacity: (opacity: number) => void;
@@ -21,20 +34,28 @@ export interface AppearanceDrawerProps {
   onChangeMetronomeStyle: (style: MetronomeStyle) => void;
   onChangeEngine: (engine: RenderEngineMode) => void;
   onChangeQuality: (quality: GraphicsQuality) => void;
+  onChangeCameraPreset: (preset: CameraAnglePreset) => void;
+  onChangeImmersivePlay: (enabled: boolean) => void;
   onClose: () => void;
 }
 
 const THEME_CARDS: ReadonlyArray<{ id: ThemeId; name: string; desc: string }> = [
-  { id: 'frosted', name: '毛玻璃 Frosted', desc: '大圆角液态冰青玻璃 · 柔和折射光晕' },
-  { id: 'acrylic', name: '亚克力 Acrylic', desc: '利落微噪点磨砂 · 左侧 Fluent 强调竖条' },
-  { id: 'neon', name: '霓虹舞台 Neon', desc: '机甲切角科技边框 · 洋红青蓝发光 HUD' },
-  { id: 'studio', name: '硬件音箱 Studio', desc: '拉丝铝实体面板 · 内凹 LCD 与琥珀指示灯' },
+  { id: 'frosted', name: '毛玻璃 Frosted', desc: '液态圆润胶囊 · 柔和折射光晕' },
+  { id: 'acrylic', name: '亚克力 Acrylic', desc: '微噪点磨砂 · 左侧 Fluent 竖条' },
+  { id: 'neon', name: '霓虹舞台 Neon', desc: '机甲切角边框 · 柔和粉青发光' },
+  { id: 'studio', name: '硬件音箱 Studio', desc: '拉丝铝效果器 · LED 指示灯按键' },
 ];
 
 const REVERB_PRESETS: ReadonlyArray<{ id: ReverbPresetId; label: string }> = [
   { id: 'dry', label: '干声近场' },
   { id: 'wood', label: '木箱体房' },
   { id: 'live', label: 'Live 厅堂' },
+];
+
+const CAMERA_PRESETS: ReadonlyArray<{ id: CameraAnglePreset; label: string }> = [
+  { id: 'standard', label: '标准斜视' },
+  { id: 'overhead', label: '俯视练琴' },
+  { id: 'pov', label: '第一人称' },
 ];
 
 export function AppearanceDrawer({
@@ -47,6 +68,8 @@ export function AppearanceDrawer({
   metronomeStyle,
   renderEngine,
   graphicsQuality,
+  cameraPreset,
+  immersivePlay,
   onChangeTheme,
   onChangeBlur,
   onChangeOpacity,
@@ -56,12 +79,14 @@ export function AppearanceDrawer({
   onChangeMetronomeStyle,
   onChangeEngine,
   onChangeQuality,
+  onChangeCameraPreset,
+  onChangeImmersivePlay,
   onClose,
 }: AppearanceDrawerProps) {
   return (
     <section className="panel appearance-drawer" aria-label="外观与音色设置">
       <div className="panel-header">
-        <h2>外观主题、3D RenderEffect 与棚级混音台</h2>
+        <h2>外观主题、3D 视角与洁净混音台</h2>
         <button type="button" className="btn-secondary" onClick={onClose}>
           收起
         </button>
@@ -130,6 +155,7 @@ export function AppearanceDrawer({
                 className={`chip-toggle ${reverbPreset === preset.id ? 'active' : ''}`}
                 onClick={() => onChangeReverbPreset(preset.id)}
               >
+                <span className="status-led" aria-hidden="true" />
                 {preset.label}
               </button>
             ))}
@@ -156,6 +182,8 @@ export function AppearanceDrawer({
               className={`chip-toggle ${metronomeStyle === 'drums' ? 'active' : ''}`}
               onClick={() => onChangeMetronomeStyle('drums')}
             >
+              <span className="status-led" aria-hidden="true" />
+              <IconDrum size={14} />
               真实鼓组
             </button>
             <button
@@ -163,19 +191,41 @@ export function AppearanceDrawer({
               className={`chip-toggle ${metronomeStyle === 'click' ? 'active' : ''}`}
               onClick={() => onChangeMetronomeStyle('click')}
             >
+              <span className="status-led" aria-hidden="true" />
+              <IconMetronome size={14} />
               清脆节拍
             </button>
           </div>
         </label>
 
         <label className="control-field">
-          <span>游玩引擎与后处理画质</span>
+          <span>3D 指板视角预设</span>
+          <div className="inline-toggle-pair">
+            {CAMERA_PRESETS.map((cam) => (
+              <button
+                key={cam.id}
+                type="button"
+                className={`chip-toggle ${cameraPreset === cam.id ? 'active' : ''}`}
+                onClick={() => onChangeCameraPreset(cam.id)}
+              >
+                <span className="status-led" aria-hidden="true" />
+                <IconCamera size={14} />
+                {cam.label}
+              </button>
+            ))}
+          </div>
+        </label>
+
+        <label className="control-field">
+          <span>游玩引擎、画质与沉浸模式</span>
           <div className="inline-toggle-pair">
             <button
               type="button"
               className={`chip-toggle ${renderEngine === '3d' ? 'active' : ''}`}
               onClick={() => onChangeEngine('3d')}
             >
+              <span className="status-led" aria-hidden="true" />
+              <IconCube size={14} />
               3D 指板
             </button>
             <button
@@ -183,6 +233,8 @@ export function AppearanceDrawer({
               className={`chip-toggle ${renderEngine === '2d' ? 'active' : ''}`}
               onClick={() => onChangeEngine('2d')}
             >
+              <span className="status-led" aria-hidden="true" />
+              <IconLayers size={14} />
               2D 轨道
             </button>
             <button
@@ -190,7 +242,18 @@ export function AppearanceDrawer({
               className={`chip-toggle ${graphicsQuality === 'high' ? 'active' : ''}`}
               onClick={() => onChangeQuality(graphicsQuality === 'high' ? 'eco' : 'high')}
             >
-              {graphicsQuality === 'high' ? '高画质 Bloom' : '省电模式'}
+              <span className="status-led" aria-hidden="true" />
+              <IconSpark size={14} />
+              {graphicsQuality === 'high' ? '柔光高画质' : '省电模式'}
+            </button>
+            <button
+              type="button"
+              className={`chip-toggle ${immersivePlay ? 'active' : ''}`}
+              onClick={() => onChangeImmersivePlay(!immersivePlay)}
+            >
+              <span className="status-led" aria-hidden="true" />
+              {immersivePlay ? <IconMaximize size={14} /> : <IconMinimize size={14} />}
+              沉浸演奏
             </button>
           </div>
         </label>

@@ -11,6 +11,7 @@ import {
   type RawAudioFrame,
 } from '../audio';
 import { getDefaultOffsetMs } from '../storage';
+import { IconCheck, IconMic, IconMicOff, IconRestart } from './Icons';
 
 export interface CalibrationPanelProps {
   mic: MicCaptureController;
@@ -161,6 +162,7 @@ export function CalibrationPanel({
               className="btn-secondary"
               onClick={() => onSaveOffsetMs(defaultOffsetMs)}
             >
+              <IconRestart size={14} />
               恢复默认 ({defaultOffsetMs} ms)
             </button>
           </div>
@@ -210,10 +212,12 @@ export function CalibrationPanel({
         <div className="wizard-actions">
           {!calibrating ? (
             <button type="button" className="btn-primary" onClick={() => void handleStartCalibration()}>
+              <IconMic size={15} />
               开始 8 拍校准
             </button>
           ) : (
             <button type="button" className="btn-primary btn-stop" onClick={handleCancel}>
+              <IconMicOff size={15} />
               取消校准（{isCountIn ? '预备拍' : '采样中'} {currentBeat}/{CALIBRATION_TOTAL_BEATS}）
             </button>
           )}
@@ -257,6 +261,7 @@ export function CalibrationPanel({
               className="btn-primary"
               onClick={() => onSaveOffsetMs(summary.offsetMs)}
             >
+              <IconCheck size={15} />
               保存校准结果（{summary.offsetMs} ms）
             </button>
           </div>

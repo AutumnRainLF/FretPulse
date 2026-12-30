@@ -1,32 +1,153 @@
 """
 Headless Blender 4.5 script to generate lean PBR glTF 2.0 (.glb) assets for FretPulse 3D highway.
 
+Bakes organic, glare-free PBR textures via numpy directly into guitar_neck.glb:
+  - RosewoodAlbedo (512x512)       : deep oiled Indian rosewood grain + subtle edge darkening
+  - RosewoodNormal (512x512)       : tangent-space wood-pore normal map
+  - RosewoodRoughness (512x512)    : satin wood roughness (0.56..0.78)
+  - BrushedMetalRoughness (256x256): fine satin brushed metal roughness (0.38..0.56)
+
 Outputs under <repo>/public/models/:
-  - guitar_neck.glb   (beveled rosewood neck, cream bindings, bone nut, pearl inlays, pickup + bridge)
-  - note_gem.glb      (chamfered hexagonal guitar pick gem with GemBody & GemRim materials)
-  - chord_bar.glb     (beveled chord strike bar with ChordBody & ChordCap materials)
+  - guitar_neck.glb   (beveled rosewood neck + cream bindings + bone nut + inlays + pickup + bridge)
+  - note_gem.glb      (chamfered hexagonal pick gem with satin GemBody & GemRim materials)
+  - chord_bar.glb     (beveled chord strike bar with satin ChordBody & ChordCap materials)
 
 Run:
   E:\\Agy\\Environment\\blender\\blender.exe --background --python e:\\Agy\\Project\\guitar\\tools\\blender\\build_guitar_assets.py
 """
 
-import math
 import os
 import bpy
 import bmesh
+import numpy as np
 from mathutils import Vector
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 OUT_DIR = os.path.join(REPO_ROOT, "public", "models")
+TEX_CACHE = os.path.join(SCRIPT_DIR, "_tex_cache")
 os.makedirs(OUT_DIR, exist_ok=True)
+os.makedirs(TEX_CACHE, exist_ok=True)
 
 
 def clear_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def make_pbr_mat(name, base_color, metallic=0.0, roughness=0.45, emission=None, emission_strength=0.0):
+def make_image_from_rgba(name, rgba_u8, colorspace="sRGB", save_jpg=False):
+    h, w, _ = rgba_u8.shape
+    ext = "jpg" if save_jpg else "png"
+    path = os.path.join(TEX_CACHE, f"{name}.{ext}")
+
+    img = bpy.data.images.new(name=name, width=w, height=h, alpha=False)
+    # Blender expects float32 pixels flattened bottom-to-top
+    f = (rgba_u8.astype(np.float32) / 255.0).ravel()
+    img.pixels.foreach_set(f)
+    img.filepath_raw = path
+    img.file_format = "JPEG" if save_jpg else "PNG"
+    img.save()
+
+    reloaded = bpy.data.images.load(path)
+    reloaded.name = name
+    reloaded.colorspace_settings.name = colorspace
+    reloaded.pack()
+    return reloaded
+
+
+def generate_rosewood_textures(size=512):
+    rng = np.random.default_rng(2026)
+    y = np.linspace(0.0, 1.0, size, endpoint=False)[:, None]
+    x = np.linspace(0.0, 1.0, size, endpoint=False)[None, :]
+
+    # Smooth longitudinal wave distortion (periodic in Y so scrolling tiles seamlessly)
+    tau = 2.0 * np.pi
+    warp = (
+        0.045 * np.sin(tau * y * 1.0 + 1.8 * x)
+        + 0.022 * np.sin(tau * y * 2.0 - 3.6 * x + 0.9)
+        + 0.010 * np.cos(tau * y * 3.0 + 7.2 * x)
+    )
+    rings = 0.5 + 0.5 * np.sin((x * 16.0 + warp * 9.0) * tau)
+    fine_grain = 0.5 + 0.5 * np.sin((x * 64.0 + warp * 18.0 + 0.35 * np.sin(tau * y * 2.0)) * tau)
+
+    # Organic rosewood pore streaks (stretched along Y, periodic via vertical smoothing)
+    raw_noise = rng.normal(0.0, 1.0, (size, size)).astype(np.float32)
+    # Simple separable wrap blur along Y to form fine wood pores
+    kernel = np.ones(15, dtype=np.float32) / 15.0
+    pores = np.zeros_like(raw_noise)
+    for k in range(-7, 8):
+        pores += np.roll(raw_noise, k, axis=0) * kernel[k + 7]
+    pores = np.clip((pores + 0.55) / 1.1, 0.0, 1.0)
+    pore_pits = np.clip((0.36 - pores) * 2.6, 0.0, 1.0)
+
+    # Height field for normal map & roughness variation
+    height = 0.55 * rings + 0.25 * fine_grain - 0.55 * pore_pits
+    height = (height - height.min()) / max(1e-5, (height.max() - height.min()))
+
+    # Edge darkening vignette along X (fretboard sides slightly deeper oiled rosewood)
+    edge = 1.0 - 0.22 * np.power(np.abs(x * 2.0 - 1.0), 1.8)
+
+    # Warm deep Indian rosewood palette (anti-glare satin chocolate-burgundy)
+    dark_col = np.array([0.095, 0.052, 0.038], dtype=np.float32)
+    mid_col = np.array([0.165, 0.096, 0.068], dtype=np.float32)
+    light_col = np.array([0.235, 0.142, 0.098], dtype=np.float32)
+
+    t = np.clip(rings * 0.65 + fine_grain * 0.35, 0.0, 1.0)[..., None]
+    rgb = dark_col + (mid_col - dark_col) * t + (light_col - mid_col) * (t * t * 0.6)
+    rgb *= (1.0 - 0.38 * pore_pits[..., None])
+    rgb *= edge[..., None]
+
+    albedo_u8 = np.zeros((size, size, 4), dtype=np.uint8)
+    albedo_u8[..., :3] = np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+    albedo_u8[..., 3] = 255
+
+    # Satin oiled-wood roughness (0.56..0.78; pores are rougher 0.78)
+    rough = 0.56 + 0.14 * (1.0 - rings) + 0.10 * pore_pits
+    rough_u8 = np.zeros((size, size, 4), dtype=np.uint8)
+    r_ch = np.clip(rough * 255.0, 0, 255).astype(np.uint8)
+    rough_u8[..., 0] = r_ch
+    rough_u8[..., 1] = r_ch
+    rough_u8[..., 2] = r_ch
+    rough_u8[..., 3] = 255
+
+    # Tangent-space normal map from wrapped height gradients
+    dx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * 1.4
+    dy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * 0.75
+    nx = -dx
+    ny = -dy
+    nz = np.ones_like(height)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+    norm_u8 = np.zeros((size, size, 4), dtype=np.uint8)
+    norm_u8[..., 0] = np.clip((nx * inv_len * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    norm_u8[..., 1] = np.clip((ny * inv_len * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    norm_u8[..., 2] = np.clip((nz * inv_len * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    norm_u8[..., 3] = 255
+
+    img_albedo = make_image_from_rgba("RosewoodAlbedo", albedo_u8, "sRGB", save_jpg=True)
+    img_rough = make_image_from_rgba("RosewoodRoughness", rough_u8, "Non-Color", save_jpg=True)
+    img_norm = make_image_from_rgba("RosewoodNormal", norm_u8, "Non-Color", save_jpg=False)
+    return img_albedo, img_rough, img_norm
+
+
+def generate_brushed_metal_roughness(size=256):
+    rng = np.random.default_rng(8080)
+    # Fine horizontal brushed streaks
+    raw = rng.normal(0.0, 1.0, (size, size)).astype(np.float32)
+    streaks = np.zeros_like(raw)
+    for k in range(-9, 10):
+        streaks += np.roll(raw, k, axis=1) / 19.0
+    streaks = np.clip((streaks + 0.45) / 0.9, 0.0, 1.0)
+    # Satin glare-free brushed metal roughness (0.38..0.56)
+    rough = 0.38 + 0.18 * streaks
+    u8 = np.zeros((size, size, 4), dtype=np.uint8)
+    ch = np.clip(rough * 255.0, 0, 255).astype(np.uint8)
+    u8[..., 0] = ch
+    u8[..., 1] = ch
+    u8[..., 2] = ch
+    u8[..., 3] = 255
+    return make_image_from_rgba("BrushedMetalRoughness", u8, "Non-Color", save_jpg=True)
+
+
+def make_pbr_mat(name, base_color, metallic=0.0, roughness=0.52, emission=None, emission_strength=0.0):
     mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -42,7 +163,66 @@ def make_pbr_mat(name, base_color, metallic=0.0, roughness=0.45, emission=None, 
     return mat
 
 
-def add_beveled_box(name, size, location, bevel_width=0.03, segments=2, mat=None):
+def make_rosewood_pbr_mat(img_albedo, img_rough, img_norm):
+    mat = bpy.data.materials.new(name="RosewoodDeck")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    bsdf.inputs["Metallic"].default_value = 0.03
+
+    tex_c = nt.nodes.new("ShaderNodeTexImage")
+    tex_c.image = img_albedo
+    nt.links.new(tex_c.outputs["Color"], bsdf.inputs["Base Color"])
+
+    tex_r = nt.nodes.new("ShaderNodeTexImage")
+    tex_r.image = img_rough
+    nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+
+    tex_n = nt.nodes.new("ShaderNodeTexImage")
+    tex_n.image = img_norm
+    norm_node = nt.nodes.new("ShaderNodeNormalMap")
+    norm_node.inputs["Strength"].default_value = 0.35
+    nt.links.new(tex_n.outputs["Color"], norm_node.inputs["Color"])
+    nt.links.new(norm_node.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def make_brushed_metal_mat(name, base_color, metallic, img_rough):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = base_color
+    bsdf.inputs["Metallic"].default_value = metallic
+    tex_r = nt.nodes.new("ShaderNodeTexImage")
+    tex_r.image = img_rough
+    nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+    return mat
+
+
+def assign_box_uvs(bm, sx, sy, sz, tile_y=1.0):
+    uv_layer = bm.loops.layers.uv.verify()
+    inv_x = 1.0 / max(1e-4, sx)
+    inv_y = 1.0 / max(1e-4, sy)
+    inv_z = 1.0 / max(1e-4, sz)
+    for face in bm.faces:
+        n = face.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in face.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                u = co.x * inv_x + 0.5
+                v = (co.y * inv_y + 0.5) * tile_y
+            elif ax >= ay:
+                u = co.y * inv_y + 0.5
+                v = co.z * inv_z + 0.5
+            else:
+                u = co.x * inv_x + 0.5
+                v = co.z * inv_z + 0.5
+            loop[uv_layer].uv = (u, v)
+
+
+def add_beveled_box(name, size, location, bevel_width=0.03, segments=2, mat=None, tile_y=1.0):
     sx, sy, sz = size
     mesh = bpy.data.meshes.new(name + "_Mesh")
     obj = bpy.data.objects.new(name, mesh)
@@ -63,6 +243,8 @@ def add_beveled_box(name, size, location, bevel_width=0.03, segments=2, mat=None
             affect='EDGES',
             clamp_overlap=True,
         )
+    bm.normal_update()
+    assign_box_uvs(bm, sx, sy, sz, tile_y=tile_y)
     bm.to_mesh(mesh)
     bm.free()
 
@@ -75,7 +257,7 @@ def add_beveled_box(name, size, location, bevel_width=0.03, segments=2, mat=None
     return obj
 
 
-def export_glb(filename):
+def export_glb(filename, image_format="AUTO"):
     out_path = os.path.join(OUT_DIR, filename)
     bpy.ops.export_scene.gltf(
         filepath=out_path,
@@ -88,74 +270,66 @@ def export_glb(filename):
         export_texcoords=True,
         export_cameras=False,
         export_lights=False,
+        export_image_format=image_format,
+        export_image_quality=85,
     )
     size_kb = os.path.getsize(out_path) / 1024.0
     print(f"[FretPulse Blender] Exported {out_path} ({size_kb:.1f} KB)")
 
 
 def build_guitar_neck():
-    """
-    Note Blender is Z-up, Y-forward; glTF export_yup=True maps:
-      Blender (X, Y, Z) -> Three.js (X, Z, -Y)
-    So Three.js coordinates target:
-      neck width X = 6.2, thickness Y_three = 0.36 centered at Y_three = -0.22
-      length Z_three = 36.0 spanning Z_three = [-31.8, +4.2] (center Z_three = -13.8)
-    In Blender coords: Y_blender = -Z_three, Z_blender = Y_three.
-    """
     clear_scene()
 
-    mat_rosewood = make_pbr_mat(
-        "RosewoodDeck",
-        base_color=(0.095, 0.055, 0.042, 1.0),
-        metallic=0.04,
-        roughness=0.52,
-    )
+    img_albedo, img_rough, img_norm = generate_rosewood_textures(512)
+    img_metal_rough = generate_brushed_metal_roughness(256)
+
+    mat_rosewood = make_rosewood_pbr_mat(img_albedo, img_rough, img_norm)
     mat_binding = make_pbr_mat(
         "CreamBinding",
-        base_color=(0.86, 0.83, 0.76, 1.0),
-        metallic=0.05,
-        roughness=0.32,
+        base_color=(0.76, 0.72, 0.65, 1.0),
+        metallic=0.04,
+        roughness=0.48,
     )
     mat_bone = make_pbr_mat(
         "BoneNut",
-        base_color=(0.94, 0.91, 0.84, 1.0),
+        base_color=(0.86, 0.82, 0.75, 1.0),
         metallic=0.02,
-        roughness=0.28,
+        roughness=0.42,
     )
     mat_pearl = make_pbr_mat(
         "PearlInlay",
-        base_color=(0.82, 0.88, 0.93, 1.0),
-        metallic=0.35,
-        roughness=0.18,
+        base_color=(0.68, 0.74, 0.80, 1.0),
+        metallic=0.28,
+        roughness=0.36,
     )
-    mat_chrome = make_pbr_mat(
+    mat_chrome = make_brushed_metal_mat(
         "BrushedChrome",
-        base_color=(0.76, 0.80, 0.85, 1.0),
-        metallic=0.92,
-        roughness=0.24,
+        base_color=(0.62, 0.66, 0.71, 1.0),
+        metallic=0.78,
+        img_rough=img_metal_rough,
     )
     mat_pickup_body = make_pbr_mat(
         "PickupBody",
-        base_color=(0.04, 0.045, 0.055, 1.0),
-        metallic=0.18,
-        roughness=0.34,
+        base_color=(0.045, 0.05, 0.06, 1.0),
+        metallic=0.14,
+        roughness=0.48,
     )
-    mat_pickup_ring = make_pbr_mat(
+    mat_pickup_ring = make_brushed_metal_mat(
         "PickupBezel",
-        base_color=(0.14, 0.16, 0.19, 1.0),
-        metallic=0.45,
-        roughness=0.32,
+        base_color=(0.14, 0.16, 0.20, 1.0),
+        metallic=0.42,
+        img_rough=img_metal_rough,
     )
     mat_dark_slot = make_pbr_mat(
         "DarkRail",
-        base_color=(0.02, 0.025, 0.032, 1.0),
-        metallic=0.25,
-        roughness=0.6,
+        base_color=(0.025, 0.03, 0.038, 1.0),
+        metallic=0.15,
+        roughness=0.72,
     )
 
-    neck_center_y = 13.8  # maps to Z_three = -13.8
+    neck_center_y = 13.8
 
-    # Main beveled rosewood fretboard slab
+    # Main beveled rosewood fretboard slab with tiled organic PBR grain UVs
     add_beveled_box(
         "FretboardDeck",
         size=(6.2, 36.0, 0.36),
@@ -163,9 +337,9 @@ def build_guitar_neck():
         bevel_width=0.045,
         segments=2,
         mat=mat_rosewood,
+        tile_y=3.0,
     )
 
-    # Recessed under-neck structural spine for silhouette depth
     add_beveled_box(
         "NeckCore",
         size=(5.4, 35.6, 0.24),
@@ -175,7 +349,6 @@ def build_guitar_neck():
         mat=mat_dark_slot,
     )
 
-    # Cream side bindings
     for side in (-1.0, 1.0):
         add_beveled_box(
             f"Binding_{'L' if side < 0 else 'R'}",
@@ -186,7 +359,6 @@ def build_guitar_neck():
             mat=mat_binding,
         )
 
-    # Bone nut at far end (Z_three = -30.5 -> Y_blender = 30.5)
     add_beveled_box(
         "BoneNut",
         size=(6.22, 0.22, 0.18),
@@ -196,7 +368,6 @@ def build_guitar_neck():
         mat=mat_bone,
     )
 
-    # Pearl trapezoid inlays along the neck center
     inlay_positions_z_three = [-4.2, -9.2, -14.2, -19.2, -24.2]
     for i, zt in enumerate(inlay_positions_z_three):
         yb = -zt
@@ -222,12 +393,13 @@ def build_guitar_neck():
         bm.faces.new((v2, v6, v7, v3))
         bm.faces.new((v3, v7, v4, v0))
         bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.005, segments=1, affect='EDGES', clamp_overlap=True)
+        bm.normal_update()
+        assign_box_uvs(bm, 1.3, 0.7, 0.04)
         bm.to_mesh(mesh)
         bm.free()
         obj.location = Vector((0.0, yb, -0.036))
         obj.data.materials.append(mat_pearl)
 
-    # Low-profile Humbucker Pickup frame centered at hit zone (Z_three = 0.15 -> Y_blender = -0.15)
     add_beveled_box(
         "PickupBezel",
         size=(6.05, 1.35, 0.09),
@@ -245,11 +417,10 @@ def build_guitar_neck():
             segments=1,
             mat=mat_pickup_body,
         )
-        # 6 chrome pole pieces per bobbin aligned with strings X = -2.5..+2.5
         for s_idx in range(6):
             sx = -2.5 + s_idx * 1.0
             bpy.ops.mesh.primitive_cylinder_add(
-                vertices=10,
+                vertices=12,
                 radius=0.095,
                 depth=0.06,
                 location=(sx, bobbin_y, 0.005),
@@ -260,7 +431,6 @@ def build_guitar_neck():
             for poly in pole.data.polygons:
                 poly.use_smooth = True
 
-    # Brushed chrome Tune-O-Matic style bridge near Z_three = +1.45 -> Y_blender = -1.45
     add_beveled_box(
         "BridgeBar",
         size=(6.2, 0.44, 0.16),
@@ -280,7 +450,6 @@ def build_guitar_neck():
             mat=mat_chrome,
         )
 
-    # Tailpiece studs on the left/right edges
     for side in (-1.0, 1.0):
         bpy.ops.mesh.primitive_cylinder_add(
             vertices=12,
@@ -294,40 +463,32 @@ def build_guitar_neck():
         for poly in stud.data.polygons:
             poly.use_smooth = True
 
-    export_glb("guitar_neck.glb")
+    export_glb("guitar_neck.glb", image_format="AUTO")
 
 
 def build_note_gem():
-    """
-    Chamfered hexagonal pick-shaped gem (~0.80 x 0.30 x 0.66 in Three.js X, Y, Z).
-    Two named materials:
-      - GemBody (main body colored dynamically per string in Three.js)
-      - GemRim  (specular metallic rim highlight)
-    """
     clear_scene()
 
     mat_body = make_pbr_mat(
         "GemBody",
-        base_color=(0.22, 0.74, 0.97, 1.0),
-        metallic=0.28,
-        roughness=0.20,
-        emission=(0.22, 0.74, 0.97, 1.0),
-        emission_strength=0.35,
+        base_color=(0.22, 0.72, 0.94, 1.0),
+        metallic=0.18,
+        roughness=0.34,
+        emission=(0.22, 0.72, 0.94, 1.0),
+        emission_strength=0.18,
     )
     mat_rim = make_pbr_mat(
         "GemRim",
-        base_color=(0.94, 0.97, 1.0, 1.0),
-        metallic=0.92,
-        roughness=0.14,
+        base_color=(0.76, 0.80, 0.86, 1.0),
+        metallic=0.76,
+        roughness=0.32,
     )
 
-    # Main beveled hexagonal pick body (Blender Z is Three.js Y)
     mesh = bpy.data.meshes.new("NoteGemBody_Mesh")
     obj = bpy.data.objects.new("NoteGemBody", mesh)
     bpy.context.collection.objects.link(obj)
 
     bm = bmesh.new()
-    # Hexagonal profile in X-Y (maps to X-Z in Three.js)
     pts = [
         (-0.40, -0.08),
         (-0.24, -0.32),
@@ -360,7 +521,6 @@ def build_note_gem():
         poly.use_smooth = True
     obj.data.materials.append(mat_body)
 
-    # Subtle outer metallic rim collar
     rim_mesh = bpy.data.meshes.new("NoteGemRim_Mesh")
     rim_obj = bpy.data.objects.new("NoteGemRim", rim_mesh)
     bpy.context.collection.objects.link(rim_obj)
@@ -395,27 +555,21 @@ def build_note_gem():
 
 
 def build_chord_bar():
-    """
-    Beveled chord strike bar (5.85 x 0.24 x 0.56 in Three.js X, Y, Z).
-    Two named materials:
-      - ChordBody (translucent/emissive bar body tinted dynamically)
-      - ChordCap  (brushed metal end-caps)
-    """
     clear_scene()
 
     mat_body = make_pbr_mat(
         "ChordBody",
-        base_color=(0.96, 0.62, 0.04, 1.0),
-        metallic=0.32,
-        roughness=0.26,
-        emission=(0.96, 0.62, 0.04, 1.0),
-        emission_strength=0.4,
+        base_color=(0.90, 0.60, 0.14, 1.0),
+        metallic=0.2,
+        roughness=0.38,
+        emission=(0.90, 0.60, 0.14, 1.0),
+        emission_strength=0.2,
     )
     mat_cap = make_pbr_mat(
         "ChordCap",
-        base_color=(0.88, 0.91, 0.96, 1.0),
-        metallic=0.92,
-        roughness=0.2,
+        base_color=(0.74, 0.78, 0.84, 1.0),
+        metallic=0.76,
+        roughness=0.36,
     )
 
     add_beveled_box(
@@ -443,7 +597,17 @@ def main():
     build_guitar_neck()
     build_note_gem()
     build_chord_bar()
-    print("[FretPulse Blender] All 3 GLB assets built successfully.")
+    # Clean temporary image cache files
+    for fname in os.listdir(TEX_CACHE):
+        try:
+            os.remove(os.path.join(TEX_CACHE, fname))
+        except OSError:
+            pass
+    try:
+        os.rmdir(TEX_CACHE)
+    except OSError:
+        pass
+    print("[FretPulse Blender] All 3 PBR-textured GLB assets built successfully.")
 
 
 if __name__ == "__main__":

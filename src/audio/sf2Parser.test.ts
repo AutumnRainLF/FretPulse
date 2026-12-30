@@ -39,7 +39,7 @@ describe('sf2Parser (GeneralUser GS SF3)', () => {
       expect(zones!.length).toBeGreaterThan(0);
 
       for (const midi of [40, 45, 50, 55, 59, 64, 76]) {
-        const matched = findZonesForMidi(bank, preset, midi, 0);
+        const matched = findZonesForMidi(bank, preset, midi, 0, 96);
         expect(matched.length, `Missing zones for preset ${preset} midi ${midi}`).toBeGreaterThan(0);
         for (const z of matched) {
           expect(
@@ -50,13 +50,24 @@ describe('sf2Parser (GeneralUser GS SF3)', () => {
       }
     }
 
+    // Verify velocity-layer filtering & deduplication prevent 4x stacking on Nylon (24) and Clean (27)
+    for (const preset of [24, 27]) {
+      const matched = findZonesForMidi(bank, preset, 50, 0, 96);
+      expect(matched.length).toBeGreaterThanOrEqual(1);
+      expect(matched.length).toBeLessThanOrEqual(2);
+      for (const z of matched) {
+        expect(z.velLow).toBeLessThanOrEqual(96);
+        expect(z.velHigh).toBeGreaterThanOrEqual(96);
+      }
+    }
+
     // Standard 1 Drum Kit (bank 128, preset 0): Kick 36, Snare 38, Closed Hi-Hat 42
     const drumZones = bank.presets.get(makePresetKey(128, 0));
     expect(drumZones, 'Missing zones for GM Standard Drum Kit').toBeDefined();
     expect(drumZones!.length).toBeGreaterThan(10);
 
     for (const midi of [36, 38, 42]) {
-      const matched = findZonesForMidi(bank, 0, midi, 128);
+      const matched = findZonesForMidi(bank, 0, midi, 128, 96);
       expect(matched.length, `Missing drum zone for MIDI ${midi}`).toBeGreaterThan(0);
       expect(hasValidSamplePayload(matched[0]), `Invalid drum payload for MIDI ${midi}`).toBe(true);
     }

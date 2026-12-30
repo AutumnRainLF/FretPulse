@@ -9,22 +9,24 @@ import type { GuitarStringNumber } from '../chart/types';
 import type { JudgeGrade, LoopBounds, MeasureTickInfo, NoteRuntimeState } from '../game';
 import type { GraphicsQuality, ThemeId } from '../storage/settings';
 
+export type CameraAnglePreset = 'standard' | 'overhead' | 'pov';
+
 const STRING_COLORS_HEX: Record<GuitarStringNumber, number> = {
-  6: 0xef4444, // Low E - Red
-  5: 0xf59e0b, // A - Amber
-  4: 0x38bdf8, // D - Sky
-  3: 0x34d399, // G - Emerald
-  2: 0xa78bfa, // B - Violet
-  1: 0xf472b6, // High e - Pink
+  6: 0xdc5252, // Low E - Warm muted red
+  5: 0xd9942c, // A - Warm amber
+  4: 0x3ba6dc, // D - Balanced sky
+  3: 0x36b989, // G - Soft emerald
+  2: 0x8f74e8, // B - Soft violet
+  1: 0xd86aa6, // High e - Muted rose
 };
 
 const STRING_COLORS_CSS: Record<GuitarStringNumber, string> = {
-  6: '#ef4444',
-  5: '#f59e0b',
-  4: '#38bdf8',
-  3: '#34d399',
-  2: '#a78bfa',
-  1: '#f472b6',
+  6: '#dc5252',
+  5: '#d9942c',
+  4: '#3ba6dc',
+  3: '#36b989',
+  2: '#8f74e8',
+  1: '#d86aa6',
 };
 
 const GRADE_COLORS_HEX: Record<JudgeGrade, number> = {
@@ -73,6 +75,12 @@ interface ChordSlot {
   label: THREE.Sprite;
 }
 
+interface CameraFraming {
+  fov: number;
+  pos: THREE.Vector3;
+  lookAt: THREE.Vector3;
+}
+
 const NECK_WIDTH = 6.2;
 const NECK_LENGTH = 36;
 const HIT_Z = 0;
@@ -84,6 +92,23 @@ function stringToX(stringNum: GuitarStringNumber): number {
   return -2.5 + idx * 1.0;
 }
 
+function computeCameraFraming(preset: CameraAnglePreset, isPortrait: boolean): CameraFraming {
+  if (preset === 'overhead') {
+    return isPortrait
+      ? { fov: 56, pos: new THREE.Vector3(0, 11.4, 7.6), lookAt: new THREE.Vector3(0, -0.4, -7.2) }
+      : { fov: 48, pos: new THREE.Vector3(0, 9.6, 6.0), lookAt: new THREE.Vector3(0, -0.2, -6.8) };
+  }
+  if (preset === 'pov') {
+    return isPortrait
+      ? { fov: 62, pos: new THREE.Vector3(0, 4.2, 8.2), lookAt: new THREE.Vector3(0, 0.0, -13.5) }
+      : { fov: 56, pos: new THREE.Vector3(0, 3.4, 6.2), lookAt: new THREE.Vector3(0, 0.25, -13.5) };
+  }
+  // standard
+  return isPortrait
+    ? { fov: 58, pos: new THREE.Vector3(0, 7.6, 10.6), lookAt: new THREE.Vector3(0, -0.3, -10.5) }
+    : { fov: 46, pos: new THREE.Vector3(0, 5.8, 7.8), lookAt: new THREE.Vector3(0, 0.25, -9.5) };
+}
+
 function createWoodFretboardTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -91,9 +116,9 @@ function createWoodFretboardTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 512, 0);
-  grad.addColorStop(0, '#1e1410');
-  grad.addColorStop(0.5, '#33221a');
-  grad.addColorStop(1, '#1e1410');
+  grad.addColorStop(0, '#1e130e');
+  grad.addColorStop(0.5, '#332118');
+  grad.addColorStop(1, '#1e130e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
@@ -101,7 +126,7 @@ function createWoodFretboardTexture(): THREE.CanvasTexture {
     const x = Math.random() * 512;
     const w = 1 + Math.random() * 2.5;
     ctx.fillStyle =
-      Math.random() > 0.5 ? 'rgba(110, 72, 52, 0.18)' : 'rgba(10, 6, 4, 0.24)';
+      Math.random() > 0.5 ? 'rgba(98, 62, 44, 0.16)' : 'rgba(10, 6, 4, 0.22)';
     ctx.fillRect(x, 0, w, 512);
   }
 
@@ -113,7 +138,7 @@ function createWoodFretboardTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createLabelTexture(text: string, bgCss: string, fgCss = '#061018'): THREE.CanvasTexture {
+function createLabelTexture(text: string, bgCss: string, fgCss = '#071018'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -125,8 +150,8 @@ function createLabelTexture(text: string, bgCss: string, fgCss = '#061018'): THR
   ctx.roundRect(12, 20, 104, 88, 26);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.62)';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+  ctx.lineWidth = 3;
   ctx.stroke();
 
   ctx.fillStyle = fgCss;
@@ -150,10 +175,12 @@ export class Highway3DRenderer {
   private readonly envRT: THREE.WebGLRenderTarget;
 
   private readonly keyLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.PointLight;
   private readonly ambientLight: THREE.AmbientLight;
   private readonly hitBarMat: THREE.MeshStandardMaterial;
   private readonly fretboardTex: THREE.CanvasTexture;
+  private bakedDeckTextures: THREE.Texture[] = [];
   private readonly proceduralNeckGroup = new THREE.Group();
   private loadedNeckRoot: THREE.Object3D | null = null;
 
@@ -179,6 +206,10 @@ export class Highway3DRenderer {
 
   private quality: GraphicsQuality;
   private theme: ThemeId;
+  private cameraPreset: CameraAnglePreset = 'standard';
+  private isPortrait = false;
+  private currentLookAt = new THREE.Vector3(0, 0.25, -9.5);
+  private targetCamera = computeCameraFraming('standard', false);
   private lastFrameMs = 0;
   private disposed = false;
 
@@ -186,9 +217,11 @@ export class Highway3DRenderer {
     canvas: HTMLCanvasElement,
     quality: GraphicsQuality = 'high',
     theme: ThemeId = 'frosted',
+    initialCameraPreset: CameraAnglePreset = 'standard',
   ) {
     this.quality = quality;
     this.theme = theme;
+    this.cameraPreset = initialCameraPreset;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -199,49 +232,60 @@ export class Highway3DRenderer {
     const dpr = quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
     this.renderer.setPixelRatio(dpr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.86;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x07111f);
-    this.scene.fog = new THREE.FogExp2(0x07111f, 0.026);
+    this.scene.fog = new THREE.FogExp2(0x07111f, 0.025);
 
-    // Studio IBL environment map for metallic strings, chrome bridge & chamfered pick gems
+    // Restrained studio IBL environment map so brushed metals & rosewood feel warm, never blinding
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.34;
+    }
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 100);
-    this.camera.position.set(0, 6.2, 8.2);
-    this.camera.lookAt(0, 0.2, -9.5);
+    const startFraming = computeCameraFraming(initialCameraPreset, false);
+    this.targetCamera = startFraming;
+    this.currentLookAt.copy(startFraming.lookAt);
+    this.camera = new THREE.PerspectiveCamera(startFraming.fov, 16 / 9, 0.1, 100);
+    this.camera.position.copy(startFraming.pos);
+    this.camera.lookAt(startFraming.lookAt);
 
-    this.ambientLight = new THREE.AmbientLight(0xcbe8ff, 0.9);
+    // Soft, anti-glare 3-point studio lighting
+    this.ambientLight = new THREE.AmbientLight(0xd4e2f4, 0.5);
     this.scene.add(this.ambientLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
-    this.keyLight.position.set(3.5, 13, 8.5);
+    this.keyLight = new THREE.DirectionalLight(0xfff4e6, 0.78);
+    this.keyLight.position.set(4, 11, 6);
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.PointLight(0x38bdf8, 22, 32);
-    this.rimLight.position.set(0, 2.4, 1.8);
+    this.fillLight = new THREE.DirectionalLight(0x93c5fd, 0.3);
+    this.fillLight.position.set(-5, 6, -4);
+    this.scene.add(this.fillLight);
+
+    this.rimLight = new THREE.PointLight(0x38bdf8, 5.2, 22, 2);
+    this.rimLight.position.set(0, 3.6, 3.2);
     this.scene.add(this.rimLight);
 
-    // Post-processing RenderEffect pipeline (Bloom + ACES OutputPass in high quality)
+    // Restrained selective bloom (only bright hit sparks & active targets gently glow)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(640, 360), 0.42, 0.35, 0.68);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(640, 360), 0.2, 0.45, 0.9);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    // Procedural fallback neck (hidden once Blender guitar_neck.glb loads)
+    // Procedural fallback neck (hidden once Blender PBR guitar_neck.glb loads)
     this.fretboardTex = createWoodFretboardTexture();
     const deckGeom = new THREE.BoxGeometry(NECK_WIDTH, 0.36, NECK_LENGTH);
     const deckMat = new THREE.MeshStandardMaterial({
       map: this.fretboardTex,
-      roughness: 0.55,
-      metalness: 0.08,
+      roughness: 0.68,
+      metalness: 0.04,
     });
     const deck = new THREE.Mesh(deckGeom, deckMat);
     deck.position.set(0, -0.22, -NECK_LENGTH / 2 + PAST_Z);
@@ -249,9 +293,9 @@ export class Highway3DRenderer {
 
     const bindGeom = new THREE.BoxGeometry(0.14, 0.4, NECK_LENGTH);
     const bindMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.32,
-      metalness: 0.18,
+      color: 0xcbd5e1,
+      roughness: 0.48,
+      metalness: 0.08,
     });
     for (const side of [-1, 1]) {
       const bind = new THREE.Mesh(bindGeom, bindMat);
@@ -260,29 +304,29 @@ export class Highway3DRenderer {
     }
     this.scene.add(this.proceduralNeckGroup);
 
-    // Hit line glowing bar (triggers crisp bloom in high mode)
+    // Hit line bar — crisp & readable without harsh neon wash
     this.hitBarMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.85,
-      roughness: 0.18,
-      metalness: 0.6,
+      emissiveIntensity: 0.85,
+      roughness: 0.32,
+      metalness: 0.45,
     });
     const hitBar = new THREE.Mesh(new THREE.BoxGeometry(NECK_WIDTH + 0.32, 0.08, 0.13), this.hitBarMat);
     hitBar.position.set(0, 0.025, HIT_Z);
     this.scene.add(hitBar);
 
-    // 6 cylindrical metallic strings & target rings
+    // 6 satin metallic strings & calm target rings
     for (let sIdx = 0; sIdx < 6; sIdx += 1) {
       const stringNum = (6 - sIdx) as GuitarStringNumber;
       const x = stringToX(stringNum);
       const radius = 0.048 - sIdx * 0.0055;
       const mat = new THREE.MeshStandardMaterial({
-        color: 0xe2e8f0,
+        color: 0xcbd5e1,
         emissive: STRING_COLORS_HEX[stringNum],
-        emissiveIntensity: 0.28,
-        roughness: 0.2,
-        metalness: 0.92,
+        emissiveIntensity: 0.12,
+        roughness: 0.36,
+        metalness: 0.78,
       });
       const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, NECK_LENGTH, 10), mat);
       cyl.rotation.x = Math.PI / 2;
@@ -296,11 +340,11 @@ export class Highway3DRenderer {
         new THREE.MeshStandardMaterial({
           color: STRING_COLORS_HEX[stringNum],
           emissive: STRING_COLORS_HEX[stringNum],
-          emissiveIntensity: 0.85,
+          emissiveIntensity: 0.38,
           transparent: true,
-          opacity: 0.82,
-          roughness: 0.2,
-          metalness: 0.4,
+          opacity: 0.76,
+          roughness: 0.36,
+          metalness: 0.3,
         }),
       );
       ring.rotation.x = -Math.PI / 2;
@@ -309,30 +353,30 @@ export class Highway3DRenderer {
       this.targetRings.push(ring);
     }
 
-    // Shared fallback geometries & PBR rim/cap materials
+    // Shared fallback geometries & satin rim/cap materials
     this.noteGeom = new THREE.BoxGeometry(0.76, 0.28, 0.62);
     this.tailGeom = new THREE.BoxGeometry(0.28, 0.1, 1.0);
     this.chordBarGeom = new THREE.BoxGeometry(NECK_WIDTH - 0.35, 0.2, 0.56);
     this.particleGeom = new THREE.OctahedronGeometry(0.11, 0);
     this.sharedGemRimMat = new THREE.MeshStandardMaterial({
-      color: 0xf1f5f9,
-      metalness: 0.92,
-      roughness: 0.16,
+      color: 0xcbd5e1,
+      metalness: 0.76,
+      roughness: 0.34,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
     });
     this.sharedChordCapMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.9,
-      roughness: 0.2,
+      color: 0xc2cbd6,
+      metalness: 0.74,
+      roughness: 0.36,
     });
 
-    // Preallocate scrolling metallic fret/measure bars
+    // Preallocate scrolling satin fret/measure bars
     const fretGeom = new THREE.BoxGeometry(NECK_WIDTH, 0.055, 0.06);
     const fretMat = new THREE.MeshStandardMaterial({
-      color: 0xdbeafe,
-      metalness: 0.92,
-      roughness: 0.18,
+      color: 0xadb8c6,
+      metalness: 0.74,
+      roughness: 0.36,
     });
     for (let i = 0; i < 16; i += 1) {
       const mesh = new THREE.Mesh(fretGeom, fretMat);
@@ -345,11 +389,11 @@ export class Highway3DRenderer {
     for (let i = 0; i < 48; i += 1) {
       const group = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.45,
-        roughness: 0.2,
-        metalness: 0.32,
+        color: 0x3ba6dc,
+        emissive: 0x3ba6dc,
+        emissiveIntensity: 0.22,
+        roughness: 0.34,
+        metalness: 0.2,
         transparent: true,
         opacity: 1,
       });
@@ -358,9 +402,9 @@ export class Highway3DRenderer {
       group.add(body);
 
       const tailMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0x3ba6dc,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.28,
       });
       const tail = new THREE.Mesh(this.tailGeom, tailMat);
       tail.position.y = 0.09;
@@ -382,13 +426,13 @@ export class Highway3DRenderer {
     for (let i = 0; i < 16; i += 1) {
       const group = new THREE.Group();
       const barMat = new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.55,
-        roughness: 0.24,
-        metalness: 0.35,
+        color: 0xd9942c,
+        emissive: 0xd9942c,
+        emissiveIntensity: 0.28,
+        roughness: 0.36,
+        metalness: 0.24,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.9,
       });
       const bar = new THREE.Mesh(this.chordBarGeom, barMat);
       bar.position.y = 0.16;
@@ -455,14 +499,21 @@ export class Highway3DRenderer {
 
     if (neckGltf) {
       const neckRoot = neckGltf.scene;
+      this.bakedDeckTextures = [];
       neckRoot.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
           if (mesh.name.includes('FretboardDeck')) {
+            // Preserve Blender's baked rosewood albedo/roughness/normal maps and enable smooth scrolling
             const mat = mesh.material as THREE.MeshStandardMaterial;
-            if (mat && 'map' in mat) {
-              mat.map = this.fretboardTex;
-              mat.roughness = 0.52;
+            if (mat) {
+              const maps = [mat.map, mat.roughnessMap, mat.normalMap];
+              for (const tex of maps) {
+                if (!tex) continue;
+                tex.wrapS = THREE.RepeatWrapping;
+                tex.wrapT = THREE.RepeatWrapping;
+                this.bakedDeckTextures.push(tex);
+              }
               mat.needsUpdate = true;
             }
           }
@@ -553,43 +604,48 @@ export class Highway3DRenderer {
     this.composer.setPixelRatio(dpr);
   }
 
+  setCameraPreset(preset: CameraAnglePreset): void {
+    this.cameraPreset = preset;
+    this.targetCamera = computeCameraFraming(preset, this.isPortrait);
+  }
+
   setTheme(theme: ThemeId): void {
     this.theme = theme;
     const fog = this.scene.fog as THREE.FogExp2;
     const bg = this.scene.background as THREE.Color;
     if (theme === 'neon') {
-      this.ambientLight.color.setHex(0xd8b4fe);
-      this.ambientLight.intensity = 0.92;
-      this.rimLight.color.setHex(0xf472b6);
-      this.rimLight.intensity = 28;
-      fog.color.setHex(0x110722);
-      bg.setHex(0x110722);
-      this.bloomPass.strength = 0.56;
+      this.ambientLight.color.setHex(0xcab6e8);
+      this.ambientLight.intensity = 0.48;
+      this.rimLight.color.setHex(0xe879b9);
+      this.rimLight.intensity = 6.5;
+      fog.color.setHex(0x100820);
+      bg.setHex(0x100820);
+      this.bloomPass.strength = 0.28;
     } else if (theme === 'acrylic') {
-      this.ambientLight.color.setHex(0xe2e8f0);
-      this.ambientLight.intensity = 1.08;
+      this.ambientLight.color.setHex(0xd8e2f0);
+      this.ambientLight.intensity = 0.54;
       this.rimLight.color.setHex(0x60a5fa);
-      this.rimLight.intensity = 20;
-      fog.color.setHex(0x0f172a);
-      bg.setHex(0x0f172a);
-      this.bloomPass.strength = 0.36;
+      this.rimLight.intensity = 4.8;
+      fog.color.setHex(0x0f1726);
+      bg.setHex(0x0f1726);
+      this.bloomPass.strength = 0.16;
     } else if (theme === 'studio') {
       this.ambientLight.color.setHex(0xcbd5e1);
-      this.ambientLight.intensity = 0.85;
-      this.rimLight.color.setHex(0xf59e0b);
-      this.rimLight.intensity = 15;
-      fog.color.setHex(0x090d14);
-      bg.setHex(0x090d14);
-      this.bloomPass.strength = 0.24;
+      this.ambientLight.intensity = 0.46;
+      this.rimLight.color.setHex(0xd9942c);
+      this.rimLight.intensity = 4.5;
+      fog.color.setHex(0x0a0e14);
+      bg.setHex(0x0a0e14);
+      this.bloomPass.strength = 0.12;
     } else {
       // frosted
-      this.ambientLight.color.setHex(0xdcfce7);
-      this.ambientLight.intensity = 1.0;
+      this.ambientLight.color.setHex(0xcce4ee);
+      this.ambientLight.intensity = 0.52;
       this.rimLight.color.setHex(0x38bdf8);
-      this.rimLight.intensity = 24;
+      this.rimLight.intensity = 5.4;
       fog.color.setHex(0x081322);
       bg.setHex(0x081322);
-      this.bloomPass.strength = 0.42;
+      this.bloomPass.strength = 0.2;
     }
   }
 
@@ -597,17 +653,9 @@ export class Highway3DRenderer {
     const safeW = Math.max(100, width);
     const safeH = Math.max(100, height);
     const aspect = safeW / safeH;
+    this.isPortrait = aspect < 0.95;
+    this.targetCamera = computeCameraFraming(this.cameraPreset, this.isPortrait);
     this.camera.aspect = aspect;
-
-    if (aspect < 0.95) {
-      this.camera.fov = 58;
-      this.camera.position.set(0, 7.6, 10.6);
-      this.camera.lookAt(0, -0.3, -10.5);
-    } else {
-      this.camera.fov = 46;
-      this.camera.position.set(0, 5.8, 7.8);
-      this.camera.lookAt(0, 0.25, -9.5);
-    }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(safeW, safeH, false);
     this.composer.setSize(safeW, safeH);
@@ -660,19 +708,29 @@ export class Highway3DRenderer {
     const dtSec = this.lastFrameMs > 0 ? Math.min(0.05, (nowMs - this.lastFrameMs) / 1000) : 0.016;
     this.lastFrameMs = nowMs;
 
+    // Smoothly interpolate camera position, lookAt, and FOV when switching presets
+    const camLerp = 1 - Math.exp(-7.5 * dtSec);
+    this.camera.position.lerp(this.targetCamera.pos, camLerp);
+    this.currentLookAt.lerp(this.targetCamera.lookAt, camLerp);
+    if (Math.abs(this.camera.fov - this.targetCamera.fov) > 0.05) {
+      this.camera.fov += (this.targetCamera.fov - this.camera.fov) * camLerp;
+      this.camera.updateProjectionMatrix();
+    }
+    this.camera.lookAt(this.currentLookAt);
+
     const safeLookaheadSongMs = lookaheadMs * Math.max(0.5, Math.min(1.5, speed));
     const timeToZ = (ms: number) => HIT_Z - ((ms - songTimeMs) / safeLookaheadSongMs) * Math.abs(FAR_Z);
 
     const hitColor = isFrozen
-      ? 0xf59e0b
+      ? 0xd9942c
       : this.theme === 'neon'
-        ? 0xf472b6
+        ? 0xe879b9
         : this.theme === 'studio'
-          ? 0xf59e0b
+          ? 0xd9942c
           : 0x38bdf8;
     this.hitBarMat.color.setHex(hitColor);
     this.hitBarMat.emissive.setHex(hitColor);
-    this.hitBarMat.emissiveIntensity = isFrozen ? 2.4 : 1.75;
+    this.hitBarMat.emissiveIntensity = isFrozen ? 1.25 : 0.85;
 
     for (let i = 0; i < 6; i += 1) {
       const sNum = (6 - i) as GuitarStringNumber;
@@ -685,11 +743,11 @@ export class Highway3DRenderer {
       }
 
       const isLive = livePitchString === sNum;
-      this.stringMats[i].emissiveIntensity = isLive ? 1.85 : vib > 0.05 ? 1.25 : 0.25;
+      this.stringMats[i].emissiveIntensity = isLive ? 0.95 : vib > 0.05 ? 0.65 : 0.12;
       const ringMat = this.targetRings[i].material as THREE.MeshStandardMaterial;
-      ringMat.opacity = isLive || vib > 0.05 ? 1.0 : 0.65;
-      ringMat.emissiveIntensity = isLive ? 1.85 : vib > 0.05 ? 1.35 : 0.6;
-      const s = isLive ? 1.18 : 1 + vib * 0.22;
+      ringMat.opacity = isLive || vib > 0.05 ? 0.95 : 0.68;
+      ringMat.emissiveIntensity = isLive ? 1.15 : vib > 0.05 ? 0.85 : 0.38;
+      const s = isLive ? 1.16 : 1 + vib * 0.2;
       this.targetRings[i].scale.set(s, s, 1);
     }
 
@@ -707,7 +765,14 @@ export class Highway3DRenderer {
       this.fretBarPool[i].visible = false;
     }
 
-    this.fretboardTex.offset.y = ((songTimeMs / safeLookaheadSongMs) * 1.5) % 1;
+    const scrollOffset = ((songTimeMs / safeLookaheadSongMs) * 1.5) % 1;
+    if (this.bakedDeckTextures.length > 0) {
+      for (const tex of this.bakedDeckTextures) {
+        tex.offset.y = scrollOffset;
+      }
+    } else {
+      this.fretboardTex.offset.y = scrollOffset;
+    }
 
     for (const n of this.noteGroupPool) n.group.visible = false;
     for (const c of this.chordGroupPool) c.group.visible = false;
@@ -729,17 +794,17 @@ export class Highway3DRenderer {
         const slot = this.noteGroupPool[noteCursor];
         noteCursor += 1;
 
-        const colorHex = state.status === 'missed' ? 0xef4444 : STRING_COLORS_HEX[n.string];
-        const colorCss = state.status === 'missed' ? '#ef4444' : STRING_COLORS_CSS[n.string];
+        const colorHex = state.status === 'missed' ? 0xdc5252 : STRING_COLORS_HEX[n.string];
+        const colorCss = state.status === 'missed' ? '#dc5252' : STRING_COLORS_CSS[n.string];
         const isTarget = activeTargetNoteId === n.id;
 
         slot.group.visible = true;
         slot.group.position.set(stringToX(n.string), 0, zStart);
         slot.bodyMat.color.setHex(colorHex);
         slot.bodyMat.emissive.setHex(colorHex);
-        slot.bodyMat.emissiveIntensity = isTarget ? 1.45 : 0.48;
+        slot.bodyMat.emissiveIntensity = isTarget ? 0.72 : 0.22;
         slot.bodyMat.opacity = opacity;
-        const sc = isTarget ? 1.16 : 1.0;
+        const sc = isTarget ? 1.15 : 1.0;
         slot.body.scale.set(sc, sc, sc);
         if (slot.rim) {
           slot.rim.scale.set(sc, sc, sc);
@@ -752,7 +817,7 @@ export class Highway3DRenderer {
           slot.tail.scale.set(1, 1, tailLen);
           slot.tail.position.z = -tailLen / 2;
           slot.tailMat.color.setHex(colorHex);
-          slot.tailMat.opacity = opacity * 0.36;
+          slot.tailMat.opacity = opacity * 0.28;
         } else {
           slot.tail.visible = false;
         }
@@ -765,13 +830,13 @@ export class Highway3DRenderer {
         const slot = this.chordGroupPool[chordCursor];
         chordCursor += 1;
 
-        const colorHex = state.status === 'missed' ? 0xef4444 : 0xf59e0b;
-        const colorCss = state.status === 'missed' ? '#ef4444' : '#f59e0b';
+        const colorHex = state.status === 'missed' ? 0xdc5252 : 0xd9942c;
+        const colorCss = state.status === 'missed' ? '#dc5252' : '#d9942c';
         slot.group.visible = true;
         slot.group.position.set(0, 0, zStart);
         slot.barMat.color.setHex(colorHex);
         slot.barMat.emissive.setHex(colorHex);
-        slot.barMat.emissiveIntensity = state.status === 'upcoming' ? 0.65 : 0.25;
+        slot.barMat.emissiveIntensity = state.status === 'upcoming' ? 0.28 : 0.14;
         slot.barMat.opacity = opacity * 0.9;
 
         const tex = this.getLabelTexture(`c-${n.chordName}-${colorCss}`, n.chordName, colorCss);

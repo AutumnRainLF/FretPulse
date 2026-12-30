@@ -37,6 +37,7 @@ import {
   DEFAULT_HIGHWAY_CONFIG,
   Highway3DRenderer,
   renderHighway,
+  type CameraAnglePreset,
   type HighwayViewMode,
   type HitEffect,
 } from '../render';
@@ -47,6 +48,21 @@ import {
   type ThemeId,
 } from '../storage';
 import { ChordDiagramCard } from './ChordDiagramCard';
+import {
+  IconCamera,
+  IconCube,
+  IconDrum,
+  IconFlag,
+  IconLayers,
+  IconMaximize,
+  IconMetronome,
+  IconMinimize,
+  IconPause,
+  IconPlay,
+  IconRestart,
+  IconSliders,
+  IconSpark,
+} from './Icons';
 import { ResultPage } from './ResultPage';
 
 export interface PlayPageProps {
@@ -67,6 +83,8 @@ export interface PlayPageProps {
   sfxVolume: number;
   renderEngine: RenderEngineMode;
   graphicsQuality: GraphicsQuality;
+  cameraPreset: CameraAnglePreset;
+  immersivePlay: boolean;
   theme: ThemeId;
   onStartMic: (deviceId?: string | null) => Promise<void>;
   subscribeFrames: (listener: (frame: RawAudioFrame) => void) => () => void;
@@ -82,6 +100,9 @@ export interface PlayPageProps {
   onChangeSfxVolume: (vol: number) => void;
   onChangeRenderEngine: (engine: RenderEngineMode) => void;
   onChangeQuality: (quality: GraphicsQuality) => void;
+  onChangeCameraPreset: (preset: CameraAnglePreset) => void;
+  onChangeImmersivePlay: (enabled: boolean) => void;
+  onPlayingStateChange?: (isPlaying: boolean) => void;
   onRecordSaved: (chartTitle: string, score: number) => Promise<boolean>;
   errorMsg: string | null;
 }
@@ -115,6 +136,8 @@ export function PlayPage({
   sfxVolume,
   renderEngine,
   graphicsQuality,
+  cameraPreset,
+  immersivePlay,
   theme,
   onStartMic,
   subscribeFrames,
@@ -130,6 +153,9 @@ export function PlayPage({
   onChangeSfxVolume,
   onChangeRenderEngine,
   onChangeQuality,
+  onChangeCameraPreset,
+  onChangeImmersivePlay,
+  onPlayingStateChange,
   onRecordSaved,
   errorMsg,
 }: PlayPageProps) {
@@ -347,7 +373,7 @@ export function PlayPage({
     const canvas = canvas3dRef.current;
     if (!canvas) return;
     try {
-      const r = new Highway3DRenderer(canvas, graphicsQuality, theme);
+      const r = new Highway3DRenderer(canvas, graphicsQuality, theme, cameraPreset);
       r.resize(canvas.clientWidth || 720, canvas.clientHeight || 400);
       renderer3dRef.current = r;
     } catch (err) {
@@ -367,6 +393,17 @@ export function PlayPage({
   useEffect(() => {
     renderer3dRef.current?.setTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    renderer3dRef.current?.setCameraPreset(cameraPreset);
+  }, [cameraPreset]);
+
+  useEffect(() => {
+    onPlayingStateChange?.(sessionMode === 'playing');
+    return () => {
+      onPlayingStateChange?.(false);
+    };
+  }, [sessionMode, onPlayingStateChange]);
 
   const getActiveAudioCtx = useCallback((): AudioContext => {
     const micCtx = mic.getAudioContext();
@@ -865,18 +902,22 @@ export function PlayPage({
         <div className="highway-transport-bar">
           {sessionMode === 'idle' ? (
             <button type="button" className="btn-primary" onClick={() => void startPlay()}>
-              开始演奏 ▶
+              <IconPlay size={15} />
+              开始演奏
             </button>
           ) : (
             <>
               <button type="button" className="btn-primary" onClick={togglePause}>
-                {sessionMode === 'playing' ? '暂停 ⏸' : '继续 ▶'}
+                {sessionMode === 'playing' ? <IconPause size={15} /> : <IconPlay size={15} />}
+                {sessionMode === 'playing' ? '暂停' : '继续'}
               </button>
               <button type="button" className="btn-secondary" onClick={() => void startPlay()}>
+                <IconRestart size={14} />
                 重开
               </button>
               <button type="button" className="btn-secondary" onClick={handleFinishEarly}>
-                结束结算
+                <IconFlag size={14} />
+                结算
               </button>
             </>
           )}
@@ -886,25 +927,61 @@ export function PlayPage({
             className={`chip-toggle ${effectiveEngine === '3d' ? 'active' : ''}`}
             onClick={() => onChangeRenderEngine(effectiveEngine === '3d' ? '2d' : '3d')}
           >
+            <span className="status-led" aria-hidden="true" />
+            {effectiveEngine === '3d' ? <IconCube size={14} /> : <IconLayers size={14} />}
             {effectiveEngine === '3d' ? '3D 指板' : '2D 轨道'}
           </button>
 
           {effectiveEngine === '3d' && (
-            <button
-              type="button"
-              className={`chip-toggle ${graphicsQuality === 'eco' ? 'active' : ''}`}
-              onClick={() => onChangeQuality(graphicsQuality === 'high' ? 'eco' : 'high')}
-            >
-              {graphicsQuality === 'high' ? '高画质' : '省电模式'}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`chip-toggle ${cameraPreset !== 'standard' ? 'active' : ''}`}
+                onClick={() => {
+                  const order: CameraAnglePreset[] = ['standard', 'overhead', 'pov'];
+                  const next = order[(order.indexOf(cameraPreset) + 1) % order.length];
+                  onChangeCameraPreset(next);
+                }}
+              >
+                <span className="status-led" aria-hidden="true" />
+                <IconCamera size={14} />
+                {cameraPreset === 'standard'
+                  ? '视角·标准'
+                  : cameraPreset === 'overhead'
+                    ? '视角·俯视'
+                    : '视角·第一人称'}
+              </button>
+              <button
+                type="button"
+                className={`chip-toggle ${graphicsQuality === 'eco' ? 'active' : ''}`}
+                onClick={() => onChangeQuality(graphicsQuality === 'high' ? 'eco' : 'high')}
+              >
+                <span className="status-led" aria-hidden="true" />
+                <IconSpark size={14} />
+                {graphicsQuality === 'high' ? '柔光高画质' : '省电模式'}
+              </button>
+            </>
           )}
+
+          <button
+            type="button"
+            className={`chip-toggle ${immersivePlay ? 'active' : ''}`}
+            onClick={() => onChangeImmersivePlay(!immersivePlay)}
+            title="演奏时自动收起顶栏，放大指板视野"
+          >
+            <span className="status-led" aria-hidden="true" />
+            {immersivePlay ? <IconMaximize size={14} /> : <IconMinimize size={14} />}
+            沉浸
+          </button>
 
           <button
             type="button"
             className={`chip-toggle ${showMixer ? 'active' : ''}`}
             onClick={() => setShowMixer((v) => !v)}
           >
-            混音与练琴选项
+            <span className="status-led" aria-hidden="true" />
+            <IconSliders size={14} />
+            混音与练琴
           </button>
         </div>
       </section>
@@ -1047,6 +1124,8 @@ export function PlayPage({
               className={`chip-toggle ${metronomeOn ? 'active' : ''}`}
               onClick={() => setMetronomeOn((v) => !v)}
             >
+              <span className="status-led" aria-hidden="true" />
+              <IconMetronome size={14} />
               节拍器
             </button>
             <button
@@ -1054,6 +1133,8 @@ export function PlayPage({
               className={`chip-toggle ${metronomeStyle === 'drums' ? 'active' : ''}`}
               onClick={() => onChangeMetronomeStyle(metronomeStyle === 'drums' ? 'click' : 'drums')}
             >
+              <span className="status-led" aria-hidden="true" />
+              {metronomeStyle === 'drums' ? <IconDrum size={14} /> : <IconMetronome size={14} />}
               {metronomeStyle === 'drums' ? '鼓组伴拍' : '清脆滴答'}
             </button>
             {effectiveEngine === '2d' && (
