@@ -25,3 +25,5 @@ export {
   type CalibrationCallbacks,
   type CalibrationSummary,
 } from './latencyCalibration';
+
+export { ScreenWakeLockController } from './wakeLock';

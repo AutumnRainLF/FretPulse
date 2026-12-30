@@ -61,7 +61,7 @@ const MILESTONES: readonly MilestoneCard[] = [
   {
     id: 'M5',
     title: 'Android Capacitor 打包调优',
-    status: 'next',
+    status: 'done',
     summary: '配置 RECORD_AUDIO 权限、横屏常亮与真机 WebView 音频缓冲校准。',
   },
 ];
@@ -83,8 +83,17 @@ function detectCapabilities(): CapabilityCheck[] {
   })();
   const hasIndexedDb = hasWindow && 'indexedDB' in window;
   const isSecure = hasWindow && window.isSecureContext;
+  const isCapacitorNative =
+    hasWindow &&
+    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
 
   return [
+    {
+      id: 'platform',
+      label: '运行环境',
+      ok: true,
+      detail: isCapacitorNative ? 'Capacitor Android 原生容器' : 'Web 浏览器实时模式',
+    },
     {
       id: 'secure',
       label: 'Secure Context',
@@ -206,7 +215,7 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
-          <span className="badge badge-ready">M4 Ready</span>
+          <span className="badge badge-ready">M5 Ready</span>
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub 仓库
           </a>
@@ -365,7 +374,7 @@ export function App() {
             <section className="panel">
               <div className="panel-header">
                 <h2>里程碑进度（M0 – M5）</h2>
-                <span className="pill-summary">M4 已完成</span>
+                <span className="pill-summary">M0–M5 全部完成</span>
               </div>
               <div className="milestone-grid">
                 {MILESTONES.map((m) => (

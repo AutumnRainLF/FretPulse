@@ -83,6 +83,8 @@ npm run typecheck    # TypeScript 严格类型检查
 npm test             # 运行 Vitest 单元测试
 npm run build        # 类型检查并构建生产包到 dist/
 npm run preview      # 预览 dist/ 构建产物
+npm run cap:sync     # 构建 Web 包并同步到 Capacitor Android 工程
+npm run android:debug # 构建 Android Debug APK（自动重定向 Gradle 缓存至 E 盘）
 ```
 
 ## 文档导航
@@ -93,3 +95,4 @@ npm run preview      # 预览 dist/ 构建产物
 | [02-system-architecture.md](file:///e:/Agy/Project/guitar/docs/02-system-architecture.md) | 分层架构图、音频到判定时序图、主时钟补偿、ChartDocument v1 规范与跨端考量 |
 | [03-audio-dsp-and-chart-spec.md](file:///e:/Agy/Project/guitar/docs/03-audio-dsp-and-chart-spec.md) | 实时 DSP 识别管线、判定规则、TempoMap 数学公式及各乐谱格式解析规范 |
 | [04-environment-setup-report.md](file:///e:/Agy/Project/guitar/docs/04-environment-setup-report.md) | 环境实测报告、目录布局、磁盘空间校验、激活方法与常见问题排查 |
+| [05-android-build-and-device-guide.md](file:///e:/Agy/Project/guitar/docs/05-android-build-and-device-guide.md) | Capacitor Android Debug APK 校验结果、一键打包命令、ADB 安装与真机调优指南 |

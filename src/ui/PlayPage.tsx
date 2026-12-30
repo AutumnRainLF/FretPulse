@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioClock, type MicCaptureController, type RawAudioFrame } from '../audio';
+import {
+  AudioClock,
+  ScreenWakeLockController,
+  type MicCaptureController,
+  type RawAudioFrame,
+} from '../audio';
 import {
   DEMO_CHART_PRESETS,
   compileChartFromText,
@@ -91,6 +96,7 @@ export function PlayPage({
   const onsetDetectorRef = useRef<PluckOnsetDetector | null>(null);
   const chordDetectorRef = useRef<GuitarChordDetector | null>(null);
   const gateRef = useRef<AdaptiveNoiseGate | null>(null);
+  const wakeLockRef = useRef<ScreenWakeLockController | null>(null);
   const hitEffectsRef = useRef<HitEffect[]>([]);
   const lastLiveUiRef = useRef(0);
   const livePitchRef = useRef<{ string: GuitarStringNumber | null; noteName: string | null }>({
@@ -524,7 +530,19 @@ export function PlayPage({
   }, [mic, sessionMode, speed, viewMode, measures, loopBounds, maxSongMs, handleJudgeEvents]);
 
   useEffect(() => {
+    if (!wakeLockRef.current) {
+      wakeLockRef.current = new ScreenWakeLockController();
+    }
+    if (sessionMode === 'playing') {
+      void wakeLockRef.current.acquire();
+    } else {
+      void wakeLockRef.current.release();
+    }
+  }, [sessionMode]);
+
+  useEffect(() => {
     return () => {
+      void wakeLockRef.current?.release();
       if (simCtxRef.current && simCtxRef.current.state !== 'closed') {
         void simCtxRef.current.close().catch(() => undefined);
       }
