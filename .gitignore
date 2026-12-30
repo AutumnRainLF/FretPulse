@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Android / Capacitor build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# Logs & local environment files
+*.log
+npm-debug.log*
+.env
+.env.local
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+
+# Python DSP benchmark cache
+__pycache__/
+*.pyc
+.pytest_cache/

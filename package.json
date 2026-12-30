@@ -1,0 +1,43 @@
+{
+  "name": "fretpulse-guitar-rhythm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Real-time microphone guitar rhythm game with sheet music import and BPM chart compilation.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AutumnRainLF/guitar-rhythm.git"
+  },
+  "homepage": "https://github.com/AutumnRainLF/guitar-rhythm",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.2.1",
+    "@coderline/alphatab": "^1.10.0",
+    "@tonejs/midi": "^2.0.28",
+    "fflate": "^0.8.4",
+    "meyda": "^5.6.3",
+    "pitchy": "^4.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
