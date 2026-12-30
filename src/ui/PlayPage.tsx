@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioClock, type MicCaptureController, type RawAudioFrame } from '../audio';
-import { DEMO_CHART_PRESETS, compileChartFromText, type ChartDocument, type GuitarStringNumber } from '../chart';
+import {
+  DEMO_CHART_PRESETS,
+  compileChartFromText,
+  type ChartDocument,
+  type ChordChartNote,
+  type GuitarStringNumber,
+} from '../chart';
+import { GuitarChordDetector } from '../dsp/chordDetector';
 import { findNearestGuitarString, midiToFreq } from '../dsp/musicTheory';
 import { PluckOnsetDetector } from '../dsp/onsetDetector';
 import { GuitarPitchDetector } from '../dsp/pitchDetector';
 import { AdaptiveNoiseGate } from '../dsp/preprocess';
-import type { DspFrame } from '../dsp/types';
+import type { ChordEstimate, DspFrame } from '../dsp/types';
 import {
   MetronomeScheduler,
   RhythmJudgeEngine,
@@ -21,6 +28,7 @@ import {
   type HighwayViewMode,
   type HitEffect,
 } from '../render';
+import { ChordDiagramCard } from './ChordDiagramCard';
 import { ResultPage } from './ResultPage';
 
 export interface PlayPageProps {
@@ -40,6 +48,7 @@ export interface PlayPageProps {
 }
 
 type SessionMode = 'idle' | 'playing' | 'paused' | 'result';
+type PracticeFilter = 'all' | 'single' | 'chord';
 
 export function PlayPage({
   chart,
@@ -57,6 +66,7 @@ export function PlayPage({
   errorMsg,
 }: PlayPageProps) {
   const [selectedTrackIdx, setSelectedTrackIdx] = useState(0);
+  const [practiceFilter, setPracticeFilter] = useState<PracticeFilter>('all');
   const [sessionMode, setSessionMode] = useState<SessionMode>('idle');
   const [speed, setSpeed] = useState(1.0);
   const [waitMode, setWaitMode] = useState(false);
@@ -68,6 +78,8 @@ export function PlayPage({
   const [loopEndMeasure, setLoopEndMeasure] = useState(0);
   const [keyboardSim, setKeyboardSim] = useState(false);
   const [liveNoteLabel, setLiveNoteLabel] = useState<string>('--');
+  const [liveChord, setLiveChord] = useState<ChordEstimate | null>(null);
+  const [liveChroma, setLiveChroma] = useState<Float32Array>(() => new Float32Array(12));
   const [stats, setStats] = useState<GameStatsSnapshot | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -77,8 +89,10 @@ export function PlayPage({
   const metronomeRef = useRef(new MetronomeScheduler());
   const pitchDetectorRef = useRef<GuitarPitchDetector | null>(null);
   const onsetDetectorRef = useRef<PluckOnsetDetector | null>(null);
+  const chordDetectorRef = useRef<GuitarChordDetector | null>(null);
   const gateRef = useRef<AdaptiveNoiseGate | null>(null);
   const hitEffectsRef = useRef<HitEffect[]>([]);
+  const lastLiveUiRef = useRef(0);
   const livePitchRef = useRef<{ string: GuitarStringNumber | null; noteName: string | null }>({
     string: null,
     noteName: null,
@@ -91,6 +105,27 @@ export function PlayPage({
 
   const activeTrack = chart?.tracks[selectedTrackIdx] ?? chart?.tracks[0] ?? null;
 
+  const filteredNotes = useMemo(() => {
+    if (!activeTrack) return [];
+    if (practiceFilter === 'single') return activeTrack.notes.filter((n) => n.kind === 'single');
+    if (practiceFilter === 'chord') return activeTrack.notes.filter((n) => n.kind === 'chord');
+    return activeTrack.notes;
+  }, [activeTrack, practiceFilter]);
+
+  const hasChords = useMemo(
+    () => filteredNotes.some((n) => n.kind === 'chord'),
+    [filteredNotes],
+  );
+  const hasMixed = useMemo(
+    () =>
+      Boolean(
+        activeTrack &&
+          activeTrack.notes.some((n) => n.kind === 'single') &&
+          activeTrack.notes.some((n) => n.kind === 'chord'),
+      ),
+    [activeTrack],
+  );
+
   const totalMeasures = useMemo(() => {
     if (!activeTrack || activeTrack.notes.length === 0) return 1;
     return Math.max(...activeTrack.notes.map((n) => n.measureIndex)) + 1;
@@ -102,9 +137,9 @@ export function PlayPage({
   }, [chart, totalMeasures]);
 
   const maxSongMs = useMemo(() => {
-    if (!activeTrack || activeTrack.notes.length === 0) return 4000;
-    return Math.max(...activeTrack.notes.map((n) => n.startMs + n.durationMs)) + 1200;
-  }, [activeTrack]);
+    if (filteredNotes.length === 0) return 4000;
+    return Math.max(...filteredNotes.map((n) => n.startMs + n.durationMs)) + 1200;
+  }, [filteredNotes]);
 
   const loopBounds = useMemo(
     () => buildLoopBounds(measures, loopStartMeasure, loopEndMeasure, loopEnabled),
@@ -122,27 +157,25 @@ export function PlayPage({
     }).then((res) => onChartLoaded(res.chart));
   }, [chart, onChartLoaded]);
 
-  // Reset track & loop range when chart changes.
   useEffect(() => {
     setSelectedTrackIdx(0);
+    setPracticeFilter('all');
     setLoopStartMeasure(0);
     setLoopEndMeasure(Math.max(0, totalMeasures - 1));
     setSessionMode('idle');
     setStats(null);
   }, [chart?.id]);
 
-  // Keep loop end valid when track changes.
   useEffect(() => {
     setLoopEndMeasure((prev) => Math.min(Math.max(0, totalMeasures - 1), Math.max(prev, 0)));
   }, [totalMeasures]);
 
-  // Rebuild judge engine & metronome beat grid when active track changes.
   useEffect(() => {
     if (!chart || !activeTrack) {
       engineRef.current = null;
       return;
     }
-    engineRef.current = new RhythmJudgeEngine(activeTrack.notes, judgePreset, waitMode);
+    engineRef.current = new RhythmJudgeEngine(filteredNotes, judgePreset, waitMode);
     metronomeRef.current.setBeats(
       buildBeatGrid(chart.ppq, chart.tempoMap, chart.timeSignatures, maxSongMs),
     );
@@ -150,7 +183,7 @@ export function PlayPage({
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
     setStats(engineRef.current.getSnapshot());
-  }, [chart, activeTrack, maxSongMs]);
+  }, [chart, activeTrack, filteredNotes, maxSongMs]);
 
   useEffect(() => {
     clockRef.current.setOffsetMs(calibratedOffsetMs);
@@ -187,6 +220,17 @@ export function PlayPage({
     } else {
       onsetDetectorRef.current.setMinRms(noiseGateRms);
     }
+    if (!chordDetectorRef.current) {
+      chordDetectorRef.current = new GuitarChordDetector({
+        fftSize: 4096,
+        a4Hz,
+        minRms: noiseGateRms,
+        evalHop: 1024,
+      });
+    } else {
+      chordDetectorRef.current.setA4Hz(a4Hz);
+      chordDetectorRef.current.setMinRms(noiseGateRms);
+    }
     if (!gateRef.current) {
       gateRef.current = new AdaptiveNoiseGate({ minGateRms: noiseGateRms });
     }
@@ -204,33 +248,38 @@ export function PlayPage({
     return simCtxRef.current;
   }, [mic]);
 
-  const handleJudgeEvents = useCallback((events: ReturnType<RhythmJudgeEngine['processFrame']>['events']) => {
-    if (events.length === 0) return;
-    const nowMs = performance.now();
-    for (const ev of events) {
-      hitEffectsRef.current.push({
-        string: ev.string,
-        grade: ev.grade,
-        label: ev.label,
-        deltaMs: ev.deltaMs,
-        createdAtMs: nowMs,
-      });
-    }
-    if (hitEffectsRef.current.length > 24) {
-      hitEffectsRef.current = hitEffectsRef.current.slice(-24);
-    }
-  }, []);
+  const handleJudgeEvents = useCallback(
+    (events: ReturnType<RhythmJudgeEngine['processFrame']>['events']) => {
+      if (events.length === 0) return;
+      const nowMs = performance.now();
+      for (const ev of events) {
+        hitEffectsRef.current.push({
+          string: ev.string,
+          grade: ev.grade,
+          label: ev.label,
+          deltaMs: ev.deltaMs,
+          createdAtMs: nowMs,
+        });
+      }
+      if (hitEffectsRef.current.length > 24) {
+        hitEffectsRef.current = hitEffectsRef.current.slice(-24);
+      }
+    },
+    [],
+  );
 
-  // Process incoming real mic frames
+  // Process incoming real mic frames (Pitch + Onset + 4096-FFT Chroma Chord)
   useEffect(() => {
     const unsubscribe = subscribeFrames((frame) => {
       const gate = gateRef.current!;
       const pitchDetector = pitchDetectorRef.current!;
       const onsetDetector = onsetDetectorRef.current!;
+      const chordDetector = chordDetectorRef.current!;
 
       const gateRes = gate.evaluate(frame.rms);
       pitchDetector.setMinRms(gateRes.thresholdRms);
       onsetDetector.setMinRms(gateRes.thresholdRms);
+      chordDetector.setMinRms(gateRes.thresholdRms);
 
       const onset = gateRes.isSilent
         ? null
@@ -238,13 +287,23 @@ export function PlayPage({
       const pitch = gateRes.isSilent
         ? null
         : pitchDetector.detect(frame.samples, frame.sampleRate, frame.rms);
+      const chord = chordDetector.pushFrame(frame.samples, 512, frame.sampleRate, frame.rms);
 
       if (pitch) {
         const nearest = findNearestGuitarString(pitch.freqHz);
         livePitchRef.current = { string: nearest.string.stringNumber, noteName: pitch.noteName };
-        setLiveNoteLabel(`${pitch.noteName} · ${pitch.freqHz.toFixed(0)}Hz`);
       } else {
         livePitchRef.current = { string: null, noteName: null };
+      }
+
+      const nowMs = performance.now();
+      if (nowMs - lastLiveUiRef.current >= 70) {
+        lastLiveUiRef.current = nowMs;
+        const pText = pitch ? `${pitch.noteName} ${pitch.freqHz.toFixed(0)}Hz` : '--';
+        const cText = chord ? `${chord.chordName} ${Math.round(chord.confidence * 100)}%` : '--';
+        setLiveNoteLabel(`单音 ${pText} | 和弦 ${cText}`);
+        setLiveChord(chord);
+        setLiveChroma(chordDetector.getLastChroma());
       }
 
       if (sessionMode !== 'playing' || !engineRef.current || keyboardSim) return;
@@ -255,12 +314,13 @@ export function PlayPage({
         isSilent: gateRes.isSilent,
         pitch,
         onset,
-        chord: null,
+        chord,
       };
 
-      const judgeTimeMs = frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
-        ? frozenRef.current.frozenMs
-        : clockRef.current.getJudgeTimeMs(frame.audioTimeSec);
+      const judgeTimeMs =
+        frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
+          ? frozenRef.current.frozenMs
+          : clockRef.current.getJudgeTimeMs(frame.audioTimeSec);
 
       const res = engineRef.current.processFrame(dspFrame, judgeTimeMs, speed);
       handleJudgeEvents(res.events);
@@ -283,7 +343,7 @@ export function PlayPage({
     return unsubscribe;
   }, [subscribeFrames, sessionMode, keyboardSim, speed, mic, handleJudgeEvents]);
 
-  // Keyboard simulation mode (keys 1-6 or Space trigger a simulated matching note for guitar-free testing)
+  // Keyboard simulation mode (keys 1-6 or Space simulate matching note or chord)
   useEffect(() => {
     if (!keyboardSim || sessionMode !== 'playing') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -298,20 +358,41 @@ export function PlayPage({
           ? frozenRef.current.frozenMs
           : clockRef.current.getJudgeTimeMs(ctx.currentTime);
       const snap = engineRef.current.getSnapshot();
-      const target = snap.noteStates.find(
-        (s) => s.status === 'upcoming' && Math.abs(s.note.startMs - judgeTimeMs) <= 220,
-      ) ?? snap.noteStates.find((s) => s.status === 'upcoming');
+      const target =
+        snap.noteStates.find(
+          (s) => s.status === 'upcoming' && Math.abs(s.note.startMs - judgeTimeMs) <= 220,
+        ) ?? snap.noteStates.find((s) => s.status === 'upcoming');
 
       if (!target) return;
-      const midi = target.note.kind === 'single' ? target.note.midi : (target.note.midiPitches[0] ?? 40);
-      const dspFrame: DspFrame = {
-        audioTimeSec: ctx.currentTime,
-        rms: 0.25,
-        isSilent: false,
-        pitch: { freqHz: midiToFreq(midi), clarity: 0.99, midiFloat: midi, noteName: 'SIM' },
-        onset: { strength: 1, spectralFlux: 2, hfc: 2, rmsDelta: 0.2 },
-        chord: null,
-      };
+
+      const dspFrame: DspFrame =
+        target.note.kind === 'single'
+          ? {
+              audioTimeSec: ctx.currentTime,
+              rms: 0.25,
+              isSilent: false,
+              pitch: {
+                freqHz: midiToFreq(target.note.midi),
+                clarity: 0.99,
+                midiFloat: target.note.midi,
+                noteName: 'SIM',
+              },
+              onset: { strength: 1, spectralFlux: 2, hfc: 2, rmsDelta: 0.2 },
+              chord: null,
+            }
+          : {
+              audioTimeSec: ctx.currentTime,
+              rms: 0.28,
+              isSilent: false,
+              pitch: null,
+              onset: { strength: 1, spectralFlux: 2, hfc: 2, rmsDelta: 0.2 },
+              chord: {
+                chordName: target.note.chordName,
+                rootPc: target.note.rootPc,
+                confidence: 0.95,
+                candidates: [{ chordName: target.note.chordName, score: 0.95 }],
+              },
+            };
 
       const res1 = engineRef.current.processFrame(dspFrame, judgeTimeMs, speed);
       handleJudgeEvents(res1.events);
@@ -357,15 +438,15 @@ export function PlayPage({
           const audioCtx = mic.getAudioContext() ?? simCtxRef.current;
           const nowAudioSec = audioCtx?.currentTime ?? 0;
 
-          let songTimeMs = frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
-            ? frozenRef.current.frozenMs
-            : clockRef.current.getRawSongTimeMs(nowAudioSec);
+          let songTimeMs =
+            frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
+              ? frozenRef.current.frozenMs
+              : clockRef.current.getRawSongTimeMs(nowAudioSec);
 
           if (sessionMode === 'playing' && audioCtx) {
             if (!frozenRef.current.isFrozen) {
               metronomeRef.current.update(audioCtx, songTimeMs, speed, 150);
 
-              // Run idle miss-check tick even during silent mic frames
               const idleFrame: DspFrame = {
                 audioTimeSec: nowAudioSec,
                 rms: 0,
@@ -392,7 +473,6 @@ export function PlayPage({
               }
             }
 
-            // A-B Loop wrap-around
             if (loopBounds.enabled && songTimeMs >= loopBounds.endMs) {
               engine.resetRange(loopBounds.startMs, loopBounds.endMs);
               clockRef.current.start(nowAudioSec, loopBounds.startMs);
@@ -472,6 +552,7 @@ export function PlayPage({
     metronomeRef.current.resetToSongMs(startMs);
     pitchDetectorRef.current?.reset();
     onsetDetectorRef.current?.reset();
+    chordDetectorRef.current?.reset();
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
     setSessionMode('playing');
@@ -504,6 +585,19 @@ export function PlayPage({
     setSessionMode('result');
   };
 
+  // Upcoming chords for ChordDiagramCard
+  const upcomingChords = useMemo(() => {
+    const states = stats?.noteStates ?? [];
+    const list: ChordChartNote[] = [];
+    for (const s of states) {
+      if (s.status === 'upcoming' && s.note.kind === 'chord') {
+        list.push(s.note);
+        if (list.length >= 2) break;
+      }
+    }
+    return list;
+  }, [stats?.noteStates]);
+
   if (sessionMode === 'result' && chart && activeTrack && stats) {
     return (
       <ResultPage
@@ -528,7 +622,7 @@ export function PlayPage({
               {activeTrack && <span className="format-badge">{activeTrack.mode.toUpperCase()}</span>}
             </h2>
             <p className="chart-artist">
-              主时钟补偿 {Math.round(calibratedOffsetMs)} ms · 实时识别：{liveNoteLabel}
+              延迟补偿 {Math.round(calibratedOffsetMs)} ms · {liveNoteLabel}
             </p>
           </div>
           <div className="hud-scores">
@@ -578,6 +672,20 @@ export function PlayPage({
                     {t.name}
                   </option>
                 ))}
+              </select>
+            </label>
+          )}
+
+          {hasMixed && (
+            <label className="control-field">
+              <span>模式过滤</span>
+              <select
+                value={practiceFilter}
+                onChange={(e) => setPracticeFilter(e.target.value as PracticeFilter)}
+              >
+                <option value="all">双模式（全部）</option>
+                <option value="single">仅单音</option>
+                <option value="chord">仅和弦</option>
               </select>
             </label>
           )}
@@ -678,12 +786,21 @@ export function PlayPage({
             </select>
           </label>
           {keyboardSim && (
-            <span className="pill-summary">测试模式已开启：按空格键或 1–6 模拟击中音符</span>
+            <span className="pill-summary">测试模式已开启：按空格键或 1–6 模拟击中音符/和弦</span>
           )}
         </div>
 
         {errorMsg && <div className="alert-banner">{errorMsg}</div>}
       </section>
+
+      {hasChords && (
+        <ChordDiagramCard
+          targetChord={upcomingChords[0] ?? null}
+          nextChord={upcomingChords[1] ?? null}
+          liveChord={liveChord}
+          chroma={liveChroma}
+        />
+      )}
 
       <section className="panel highway-panel">
         <canvas ref={canvasRef} className="highway-canvas" />

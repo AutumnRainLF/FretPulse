@@ -55,13 +55,13 @@ const MILESTONES: readonly MilestoneCard[] = [
   {
     id: 'M4',
     title: '和弦识别与双模式玩法',
-    status: 'next',
+    status: 'done',
     summary: '4096 点 FFT → 12 维 Chroma 模板匹配，覆盖 12+ 常用开放和弦与混合谱面。',
   },
   {
     id: 'M5',
     title: 'Android Capacitor 打包调优',
-    status: 'planned',
+    status: 'next',
     summary: '配置 RECORD_AUDIO 权限、横屏常亮与真机 WebView 音频缓冲校准。',
   },
 ];
@@ -206,7 +206,7 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
-          <span className="badge badge-ready">M3 Ready</span>
+          <span className="badge badge-ready">M4 Ready</span>
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub 仓库
           </a>
@@ -365,7 +365,7 @@ export function App() {
             <section className="panel">
               <div className="panel-header">
                 <h2>里程碑进度（M0 – M5）</h2>
-                <span className="pill-summary">M3 已完成</span>
+                <span className="pill-summary">M4 已完成</span>
               </div>
               <div className="milestone-grid">
                 {MILESTONES.map((m) => (

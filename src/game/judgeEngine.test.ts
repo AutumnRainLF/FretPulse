@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { SingleChartNote } from '../chart/types';
+import type { ChordChartNote, SingleChartNote } from '../chart/types';
 import { midiToFreq } from '../dsp/musicTheory';
-import type { DspFrame } from '../dsp/types';
+import type { ChordEstimate, DspFrame } from '../dsp/types';
 import { RhythmJudgeEngine } from './judgeEngine';
 
-function makeNote(id: string, startMs: number, midi: number, string: 1 | 2 | 3 | 4 | 5 | 6 = 6, fret = 0): SingleChartNote {
+function makeNote(
+  id: string,
+  startMs: number,
+  midi: number,
+  string: 1 | 2 | 3 | 4 | 5 | 6 = 6,
+  fret = 0,
+): SingleChartNote {
   return {
     id,
     kind: 'single',
@@ -20,11 +26,30 @@ function makeNote(id: string, startMs: number, midi: number, string: 1 | 2 | 3 |
   };
 }
 
+function makeChord(id: string, startMs: number, chordName: string, rootPc: number): ChordChartNote {
+  return {
+    id,
+    kind: 'chord',
+    startTick: startMs,
+    durationTick: 960,
+    startMs,
+    durationMs: 500,
+    measureIndex: 0,
+    beatIndex: 0,
+    chordName,
+    rootPc,
+    midiPitches: [48, 52, 55, 60],
+    voicing: [null, 3, 2, 0, 1, 0],
+    strumDir: 'down',
+  };
+}
+
 function makeFrame(
   audioTimeSec: number,
   midi: number | null,
   hasOnset = false,
   isSilent = false,
+  chord: ChordEstimate | null = null,
 ): DspFrame {
   return {
     audioTimeSec,
@@ -40,7 +65,7 @@ function makeFrame(
             noteName: 'E2',
           },
     onset: hasOnset ? { strength: 0.5, spectralFlux: 2, hfc: 1, rmsDelta: 0.1 } : null,
-    chord: null,
+    chord,
   };
 }
 
@@ -54,13 +79,9 @@ describe('RhythmJudgeEngine', () => {
     ];
     const engine = new RhythmJudgeEngine(notes, 'standard', false);
 
-    // Perfect (+20ms)
     expect(engine.processFrame(makeFrame(1.02, 40, true), 1020, 1.0).events[0]?.grade).toBe('perfect');
-    // Great (-70ms)
     expect(engine.processFrame(makeFrame(1.93, 45, true), 1930, 1.0).events[0]?.grade).toBe('great');
-    // Good (+130ms)
     expect(engine.processFrame(makeFrame(3.13, 50, true), 3130, 1.0).events[0]?.grade).toBe('good');
-    // Miss (past +150ms)
     expect(engine.processFrame(makeFrame(4.2, null, false, true), 4200, 1.0).events[0]?.grade).toBe('miss');
 
     const snap = engine.getSnapshot();
@@ -75,13 +96,8 @@ describe('RhythmJudgeEngine', () => {
     const notes = [makeNote('r1', 1000, 40), makeNote('r2', 1400, 40)];
     const engine = new RhythmJudgeEngine(notes, 'standard', false);
 
-    // Hit first E2 with fresh onset
     expect(engine.processFrame(makeFrame(1.0, 40, true), 1000, 1.0).events[0]?.grade).toBe('perfect');
-
-    // Sustained E2 without silence or onset must NOT hit r2
     expect(engine.processFrame(makeFrame(1.4, 40, false), 1400, 1.0).events).toHaveLength(0);
-
-    // Fresh pluck onset DOES hit r2
     expect(engine.processFrame(makeFrame(1.42, 40, true), 1420, 1.0).events[0]?.grade).toBe('perfect');
   });
 
@@ -89,20 +105,15 @@ describe('RhythmJudgeEngine', () => {
     const notes = [makeNote('w1', 1000, 40), makeNote('w2', 2000, 45)];
     const engine = new RhythmJudgeEngine(notes, 'standard', true);
 
-    // Before reaching note -> not frozen
     expect(engine.processFrame(makeFrame(0.5, null, false, true), 500, 1.0).shouldFreezeClock).toBe(false);
-
-    // Reached note with silence -> freeze
     const freezeRes = engine.processFrame(makeFrame(1.05, null, false, true), 1050, 1.0);
     expect(freezeRes.shouldFreezeClock).toBe(true);
     expect(freezeRes.frozenAtSongMs).toBe(1000);
 
-    // 1st matching frame -> still waiting for confirmation
     const match1 = engine.processFrame(makeFrame(1.1, 40, true), 1050, 1.0);
     expect(match1.shouldFreezeClock).toBe(true);
     expect(match1.events).toHaveLength(0);
 
-    // 2nd consecutive matching frame -> clears note and unfreezes!
     const match2 = engine.processFrame(makeFrame(1.12, 40, false), 1050, 1.0);
     expect(match2.shouldFreezeClock).toBe(false);
     expect(match2.events[0]?.grade).toBe('perfect');
@@ -112,7 +123,6 @@ describe('RhythmJudgeEngine', () => {
     const notes = [makeNote('s1', 1000, 40)];
     const engine = new RhythmJudgeEngine(notes, 'standard', false);
 
-    // At 0.5x speed, 20 songMs difference = 40 realMs (still Perfect <= 45ms)
     const res = engine.processFrame(makeFrame(2.04, 40, true), 1020, 0.5);
     expect(res.events[0]?.grade).toBe('perfect');
     expect(res.events[0]?.deltaMs).toBeCloseTo(40, 1);
@@ -131,5 +141,59 @@ describe('RhythmJudgeEngine', () => {
     expect(snap.isFinished).toBe(false);
     expect(snap.noteStates[0].status).toBe('hit');
     expect(snap.noteStates[1].status).toBe('upcoming');
+  });
+
+  it('judges chord notes with Top-1, Top-2 root fallback, wrong chord rejection, and repeat onset guard', () => {
+    const chords = [makeChord('c1', 1000, 'C', 0), makeChord('c2', 1500, 'C', 0)];
+    const engine = new RhythmJudgeEngine(chords, 'standard', false);
+
+    // Wrong chord (Am) is ignored
+    const wrongChord: ChordEstimate = {
+      chordName: 'Am',
+      rootPc: 9,
+      confidence: 0.9,
+      candidates: [{ chordName: 'Am', score: 0.9 }, { chordName: 'C', score: 0.72 }],
+    };
+    expect(engine.processFrame(makeFrame(1.0, null, true, false, wrongChord), 1000, 1.0).events).toHaveLength(0);
+
+    // Top-1 high-confidence C in Perfect window -> perfect
+    const top1C: ChordEstimate = {
+      chordName: 'C',
+      rootPc: 0,
+      confidence: 0.88,
+      candidates: [{ chordName: 'C', score: 0.88 }],
+    };
+    expect(engine.processFrame(makeFrame(1.01, null, true, false, top1C), 1010, 1.0).events[0]?.grade).toBe('perfect');
+
+    // Sustained C without onset does NOT hit repeated c2
+    expect(engine.processFrame(makeFrame(1.5, null, false, false, top1C), 1500, 1.0).events).toHaveLength(0);
+
+    // Top-2 C with matching rootPc and fresh onset in Good window -> good
+    const top2C: ChordEstimate = {
+      chordName: 'C7',
+      rootPc: 0,
+      confidence: 0.8,
+      candidates: [
+        { chordName: 'C7', score: 0.8 },
+        { chordName: 'C', score: 0.78 },
+      ],
+    };
+    expect(engine.processFrame(makeFrame(1.51, null, true, false, top2C), 1510, 1.0).events[0]?.grade).toBe('good');
+  });
+
+  it('freezes Wait Mode on chord notes until 2 consecutive Top-1 chord frames arrive', () => {
+    const engine = new RhythmJudgeEngine([makeChord('cw1', 1000, 'C', 0)], 'standard', true);
+    const matchC: ChordEstimate = {
+      chordName: 'C',
+      rootPc: 0,
+      confidence: 0.86,
+      candidates: [{ chordName: 'C', score: 0.86 }],
+    };
+
+    expect(engine.processFrame(makeFrame(1.0, null, false, true, null), 1000, 1.0).shouldFreezeClock).toBe(true);
+    expect(engine.processFrame(makeFrame(1.05, null, true, false, matchC), 1000, 1.0).shouldFreezeClock).toBe(true);
+    const done = engine.processFrame(makeFrame(1.1, null, false, false, matchC), 1000, 1.0);
+    expect(done.shouldFreezeClock).toBe(false);
+    expect(done.events[0]?.grade).toBe('perfect');
   });
 });

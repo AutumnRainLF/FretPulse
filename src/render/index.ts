@@ -6,3 +6,9 @@ export {
   type HighwayViewMode,
   type HitEffect,
 } from './highwayRenderer';
+
+export {
+  computeChordDiagramLayout,
+  type ChordDiagramDot,
+  type ChordDiagramLayout,
+} from './fretOverlay';

@@ -1,4 +1,5 @@
-import type { ChartNote, GuitarStringNumber } from '../chart/types';
+import { parseChordSymbol } from '../chart/chordDictionary';
+import type { ChartNote, ChordChartNote, GuitarStringNumber } from '../chart/types';
 import { centsBetween, midiToFreq } from '../dsp/musicTheory';
 import type { DspFrame } from '../dsp/types';
 
@@ -98,27 +99,55 @@ function getNoteDisplayMeta(note: ChartNote): { string: GuitarStringNumber; fret
   return { string: stringNum, fret: fret ?? 0, label: note.chordName };
 }
 
-function getPrimaryTargetMidi(note: ChartNote): number {
-  return note.kind === 'single' ? note.midi : (note.midiPitches[0] ?? 40);
+function normalizeChordName(name: string): string {
+  return parseChordSymbol(name)?.normalizedName ?? name.trim();
 }
 
-function matchesNotePitch(
-  note: ChartNote,
+function matchSingleNotePitch(
+  midi: number,
   freqHz: number,
   toleranceCents: number,
-): { matched: boolean; matchedMidi: number } {
-  if (note.kind === 'single') {
-    const err = Math.abs(centsBetween(freqHz, midiToFreq(note.midi)));
-    return { matched: err <= toleranceCents, matchedMidi: note.midi };
+): boolean {
+  return Math.abs(centsBetween(freqHz, midiToFreq(midi))) <= toleranceCents;
+}
+
+function matchChordFrame(
+  note: ChordChartNote,
+  frame: DspFrame,
+  absRealDeltaMs: number,
+  windows: JudgeWindowsMs,
+): { matched: boolean; grade: JudgeGrade; top1: boolean } {
+  if (!frame.chord || frame.isSilent) {
+    return { matched: false, grade: 'miss', top1: false };
   }
-  // M3 compatibility for mixed charts before M4 Chroma chord detector:
-  // accept any constituent pitch of the chord within tolerance.
-  for (const midi of note.midiPitches) {
-    if (Math.abs(centsBetween(freqHz, midiToFreq(midi))) <= toleranceCents) {
-      return { matched: true, matchedMidi: midi };
+  const target = normalizeChordName(note.chordName);
+  const top1Name = normalizeChordName(frame.chord.chordName);
+
+  if (top1Name === target) {
+    if (absRealDeltaMs <= windows.perfect && frame.chord.confidence >= 0.78) {
+      return { matched: true, grade: 'perfect', top1: true };
     }
+    if (absRealDeltaMs <= windows.great) {
+      return { matched: true, grade: 'great', top1: true };
+    }
+    if (absRealDeltaMs <= windows.good) {
+      return { matched: true, grade: 'good', top1: true };
+    }
+    return { matched: false, grade: 'miss', top1: true };
   }
-  return { matched: false, matchedMidi: note.midiPitches[0] ?? 40 };
+
+  // Allow Top-2 fallback in Good window only when root pitch class matches.
+  const second = frame.chord.candidates[1];
+  if (
+    second &&
+    normalizeChordName(second.chordName) === target &&
+    frame.chord.rootPc === note.rootPc &&
+    absRealDeltaMs <= windows.good
+  ) {
+    return { matched: true, grade: 'good', top1: false };
+  }
+
+  return { matched: false, grade: 'miss', top1: false };
 }
 
 export class RhythmJudgeEngine {
@@ -132,7 +161,7 @@ export class RhythmJudgeEngine {
   private counts: Record<JudgeGrade, number> = { perfect: 0, great: 0, good: 0, miss: 0 };
   private deltasMs: number[] = [];
 
-  private lastHitMidi: number | null = null;
+  private lastHitKey: string | null = null;
   private lastHitSongMs = -10000;
   private hadSilenceSinceLastHit = true;
 
@@ -149,12 +178,17 @@ export class RhythmJudgeEngine {
     return JUDGE_PRESETS[this.preset];
   }
 
+  private getRepeatKey(note: ChartNote): string {
+    return note.kind === 'single'
+      ? `single:${note.midi}`
+      : `chord:${normalizeChordName(note.chordName)}`;
+  }
+
   private recordJudge(
     state: NoteRuntimeState,
     grade: JudgeGrade,
     deltaMs: number,
     audioTimeSec: number,
-    matchedMidi: number,
     songMs: number,
   ): JudgeEvent {
     state.status = grade === 'miss' ? 'missed' : 'hit';
@@ -171,7 +205,7 @@ export class RhythmJudgeEngine {
       const comboMult = 1 + Math.min(0.5, Math.floor(this.combo / 10) * 0.1);
       this.score += Math.round(GRADE_SCORES[grade] * comboMult);
       this.deltasMs.push(state.deltaMs);
-      this.lastHitMidi = matchedMidi;
+      this.lastHitKey = this.getRepeatKey(state.note);
       this.lastHitSongMs = songMs;
       this.hadSilenceSinceLastHit = false;
     }
@@ -193,7 +227,7 @@ export class RhythmJudgeEngine {
     const { windows, pitchToleranceCents } = this.getConfig();
     const events: JudgeEvent[] = [];
 
-    if (frame.isSilent || frame.pitch === null) {
+    if (frame.isSilent || (frame.pitch === null && frame.chord === null)) {
       this.hadSilenceSinceLastHit = true;
     }
 
@@ -219,15 +253,21 @@ export class RhythmJudgeEngine {
         this.waitConsecutiveMatch = 0;
       }
 
-      if (reached && frame.pitch && !frame.isSilent) {
-        const { matched, matchedMidi } = matchesNotePitch(
-          nextState.note,
-          frame.pitch.freqHz,
-          pitchToleranceCents,
-        );
+      if (reached && !frame.isSilent) {
+        let matched = false;
+        if (nextState.note.kind === 'single') {
+          matched =
+            frame.pitch !== null &&
+            matchSingleNotePitch(nextState.note.midi, frame.pitch.freqHz, pitchToleranceCents);
+        } else {
+          const chordRes = matchChordFrame(nextState.note, frame, 0, windows);
+          matched = chordRes.matched && chordRes.top1;
+        }
+
+        const repeatKey = this.getRepeatKey(nextState.note);
         const sameAsLast =
-          this.lastHitMidi !== null &&
-          getPrimaryTargetMidi(nextState.note) === this.lastHitMidi &&
+          this.lastHitKey !== null &&
+          repeatKey === this.lastHitKey &&
           targetMs - this.lastHitSongMs <= 900;
         const onsetGateOk = !sameAsLast || frame.onset !== null || this.hadSilenceSinceLastHit;
 
@@ -235,7 +275,7 @@ export class RhythmJudgeEngine {
           this.waitConsecutiveMatch += 1;
           if (this.waitConsecutiveMatch >= 2) {
             events.push(
-              this.recordJudge(nextState, 'perfect', 0, frame.audioTimeSec, matchedMidi, targetMs),
+              this.recordJudge(nextState, 'perfect', 0, frame.audioTimeSec, targetMs),
             );
             this.waitTargetNoteId = null;
             this.waitConsecutiveMatch = 0;
@@ -264,70 +304,73 @@ export class RhythmJudgeEngine {
       if (state.status !== 'upcoming') continue;
       const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
       if (realDeltaMs > windows.good) {
-        events.push(
-          this.recordJudge(
-            state,
-            'miss',
-            realDeltaMs,
-            frame.audioTimeSec,
-            getPrimaryTargetMidi(state.note),
-            judgeTimeMs,
-          ),
-        );
+        events.push(this.recordJudge(state, 'miss', realDeltaMs, frame.audioTimeSec, judgeTimeMs));
       } else if (realDeltaMs < -windows.good) {
         break;
       }
     }
 
-    // Attempt to match active pitch frame against earliest eligible note in window.
-    if (frame.pitch && !frame.isSilent) {
+    // Attempt to match active frame against earliest eligible note in window.
+    if (!frame.isSilent && (frame.pitch !== null || frame.chord !== null)) {
       let bestState: NoteRuntimeState | null = null;
       let bestAbsDelta = Number.POSITIVE_INFINITY;
       let bestSignedDelta = 0;
-      let bestMatchedMidi = 40;
+      let bestGrade: JudgeGrade = 'good';
 
       for (const state of this.states) {
         if (state.status !== 'upcoming') continue;
         const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
         if (realDeltaMs < -windows.good) break;
-        if (Math.abs(realDeltaMs) > windows.good) continue;
+        const absDelta = Math.abs(realDeltaMs);
+        if (absDelta > windows.good) continue;
 
-        const { matched, matchedMidi } = matchesNotePitch(
-          state.note,
-          frame.pitch.freqHz,
-          pitchToleranceCents,
-        );
+        let matched = false;
+        let candidateGrade: JudgeGrade = 'good';
+
+        if (state.note.kind === 'single') {
+          if (
+            frame.pitch !== null &&
+            matchSingleNotePitch(state.note.midi, frame.pitch.freqHz, pitchToleranceCents)
+          ) {
+            matched = true;
+            if (absDelta <= windows.perfect) candidateGrade = 'perfect';
+            else if (absDelta <= windows.great) candidateGrade = 'great';
+            else candidateGrade = 'good';
+          }
+        } else {
+          const chordRes = matchChordFrame(state.note, frame, absDelta, windows);
+          if (chordRes.matched) {
+            matched = true;
+            candidateGrade = chordRes.grade;
+          }
+        }
+
         if (!matched) continue;
 
-        const targetMidi = getPrimaryTargetMidi(state.note);
+        const repeatKey = this.getRepeatKey(state.note);
         const sameAsLast =
-          this.lastHitMidi !== null &&
-          targetMidi === this.lastHitMidi &&
+          this.lastHitKey !== null &&
+          repeatKey === this.lastHitKey &&
           state.note.startMs - this.lastHitSongMs <= 900;
         if (sameAsLast && frame.onset === null && !this.hadSilenceSinceLastHit) {
           continue;
         }
 
-        const absDelta = Math.abs(realDeltaMs);
         if (absDelta < bestAbsDelta) {
           bestAbsDelta = absDelta;
           bestSignedDelta = realDeltaMs;
           bestState = state;
-          bestMatchedMidi = matchedMidi;
+          bestGrade = candidateGrade;
         }
       }
 
       if (bestState) {
-        let grade: JudgeGrade = 'good';
-        if (bestAbsDelta <= windows.perfect) grade = 'perfect';
-        else if (bestAbsDelta <= windows.great) grade = 'great';
         events.push(
           this.recordJudge(
             bestState,
-            grade,
+            bestGrade,
             bestSignedDelta,
             frame.audioTimeSec,
-            bestMatchedMidi,
             bestState.note.startMs,
           ),
         );
@@ -343,9 +386,6 @@ export class RhythmJudgeEngine {
     };
   }
 
-  /**
-   * Rewinds notes in [startMs, endMs] back to 'upcoming' for A-B loop practice.
-   */
   resetRange(startMs: number, endMs: number = Number.POSITIVE_INFINITY): void {
     for (const state of this.states) {
       if (state.note.startMs >= startMs && state.note.startMs <= endMs) {
@@ -354,7 +394,7 @@ export class RhythmJudgeEngine {
         state.deltaMs = undefined;
       }
     }
-    this.lastHitMidi = null;
+    this.lastHitKey = null;
     this.lastHitSongMs = -10000;
     this.hadSilenceSinceLastHit = true;
     this.waitTargetNoteId = null;
@@ -372,7 +412,7 @@ export class RhythmJudgeEngine {
     this.maxCombo = 0;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
     this.deltasMs = [];
-    this.lastHitMidi = null;
+    this.lastHitKey = null;
     this.lastHitSongMs = -10000;
     this.hadSilenceSinceLastHit = true;
     this.waitTargetNoteId = null;

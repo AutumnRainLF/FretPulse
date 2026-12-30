@@ -1397,3 +1397,208 @@ body {
   flex-wrap: wrap;
   gap: 12px;
 }
+
+/* M4 Chord Diagram & Chroma Panel */
+.chord-panel {
+  padding: 16px 20px;
+}
+
+.chord-card-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 20px;
+  align-items: center;
+}
+
+@media (max-width: 680px) {
+  .chord-card-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chord-diagram-block {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+}
+
+.chord-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chord-target-name {
+  font-size: 24px;
+  color: var(--warn);
+}
+
+.strum-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.next-chord-pill {
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.1);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.chord-svg {
+  width: 152px;
+  height: 148px;
+  background: #0a0f16;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+}
+
+.chord-nut {
+  fill: #e2e8f0;
+}
+
+.chord-fret-line,
+.chord-string-line {
+  stroke: rgba(148, 163, 184, 0.42);
+}
+
+.chord-base-fret {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+
+.chord-mute {
+  fill: var(--danger);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.chord-open {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+
+.chord-dot {
+  fill: #f59e0b;
+}
+
+.chord-dot-text {
+  fill: #071018;
+  font-size: 10px;
+  font-weight: 800;
+  font-family: ui-monospace, monospace;
+}
+
+.chord-live-block {
+  display: grid;
+  gap: 12px;
+}
+
+.chord-live-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.live-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.live-chord-name {
+  font-size: 20px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-chord-name.matched {
+  color: var(--ok);
+}
+
+.chord-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cand-pill {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cand-pill.top {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chroma-wrap {
+  display: grid;
+  gap: 6px;
+}
+
+.chroma-title {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.chroma-bars {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+  padding: 10px 8px 6px;
+  border-radius: 12px;
+  background: #0a0f16;
+  border: 1px solid var(--panel-border);
+}
+
+.chroma-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.chroma-track {
+  width: 100%;
+  height: 54px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.chroma-fill {
+  width: 72%;
+  border-radius: 4px 4px 0 0;
+  background: rgba(56, 189, 248, 0.65);
+  transition: height 0.08s linear;
+}
+
+.chroma-fill.is-root {
+  background: rgba(245, 158, 11, 0.9);
+}
+
+.chroma-lbl {
+  font-size: 10px;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+
+.chroma-lbl.is-root {
+  color: #fbbf24;
+  font-weight: 700;
+}
