@@ -391,6 +391,8 @@ export class Highway3DRenderer {
 
   private readonly dynamicGroup = new THREE.Group();
   private readonly fretBarPool: THREE.Mesh[] = [];
+  private readonly loopGatePool: THREE.Mesh[] = [];
+  private readonly loopRails: THREE.Mesh[] = [];
   private readonly noteGroupPool: NoteSlot[] = [];
   private readonly chordGroupPool: ChordSlot[] = [];
   private readonly labelTexCache = new Map<string, THREE.CanvasTexture>();
@@ -629,6 +631,39 @@ export class Highway3DRenderer {
       this.dynamicGroup.add(mesh);
       this.fretBarPool.push(mesh);
     }
+
+    // Preallocate glowing cyan A-B loop boundary gate bars and side rails
+    const loopGateGeom = new THREE.BoxGeometry(NECK_WIDTH + 0.16, 0.055, 0.11);
+    const loopGateMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.95,
+      transparent: true,
+      opacity: 0.9,
+      roughness: 0.28,
+      metalness: 0.35,
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const gate = new THREE.Mesh(loopGateGeom, loopGateMat);
+      gate.visible = false;
+      this.dynamicGroup.add(gate);
+      this.loopGatePool.push(gate);
+    }
+    const loopRailGeom = new THREE.BoxGeometry(0.11, 0.09, NECK_LENGTH);
+    const loopRailMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(loopRailGeom, loopRailMat);
+      rail.position.set(side * (NECK_WIDTH / 2 + 0.06), 0.04, -NECK_LENGTH / 2 + PAST_Z);
+      rail.visible = false;
+      this.scene.add(rail);
+      this.loopRails.push(rail);
+    }
+    this.extraDisposables.push(loopGateGeom, loopGateMat, loopRailGeom, loopRailMat);
 
     // Preallocate note mesh pool (with gradient sustain ribbon + crisp frosted badge)
     for (let i = 0; i < 48; i += 1) {
@@ -1047,6 +1082,7 @@ export class Highway3DRenderer {
       lookaheadMs,
       noteStates,
       measures,
+      loopBounds,
       livePitchString,
       activeTargetNoteId,
       isFrozen,
@@ -1111,6 +1147,30 @@ export class Highway3DRenderer {
     }
     for (let i = fretIdx; i < this.fretBarPool.length; i += 1) {
       this.fretBarPool[i].visible = false;
+    }
+
+    // Update A-B loop boundary gate bars and side rails
+    const hasLoop = Boolean(
+      loopBounds && loopBounds.enabled && loopBounds.endMs > loopBounds.startMs + 50,
+    );
+    for (const rail of this.loopRails) {
+      rail.visible = hasLoop;
+    }
+    let gateIdx = 0;
+    if (hasLoop && loopBounds) {
+      const loopLen = loopBounds.endMs - loopBounds.startMs;
+      for (let k = 0; k < this.loopGatePool.length; k += 1) {
+        const z = timeToZ(loopBounds.startMs + k * loopLen);
+        if (z < FAR_Z || z > PAST_Z) continue;
+        const gate = this.loopGatePool[gateIdx];
+        gate.visible = true;
+        gate.position.set(0, 0.018, z);
+        gateIdx += 1;
+        if (gateIdx >= this.loopGatePool.length) break;
+      }
+    }
+    for (let i = gateIdx; i < this.loopGatePool.length; i += 1) {
+      this.loopGatePool[i].visible = false;
     }
 
     const scrollOffset = ((songTimeMs / safeLookaheadSongMs) * 1.5) % 1;

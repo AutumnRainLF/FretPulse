@@ -1,5 +1,6 @@
 import { tickToMs } from '../chart/tempoMap';
 import type { TempoEvent, TimeSignatureEvent } from '../chart/types';
+import type { NoteRuntimeState } from './judgeEngine';
 
 export interface LoopBounds {
   enabled: boolean;
@@ -73,4 +74,93 @@ export function buildLoopBounds(
     startMs: measures[safeStart].startMs,
     endMs: measures[safeEnd].endMs,
   };
+}
+
+export interface LoopRenderSlice {
+  noteStates: readonly NoteRuntimeState[];
+  measures: readonly MeasureTickInfo[];
+}
+
+export function buildLoopRenderSlice(
+  allNoteStates: readonly NoteRuntimeState[],
+  allMeasures: readonly MeasureTickInfo[],
+  loopBounds: LoopBounds | null,
+  songTimeMs: number,
+  lookaheadSongMs: number,
+  pastSongMs: number,
+): LoopRenderSlice {
+  if (!loopBounds || !loopBounds.enabled || loopBounds.endMs <= loopBounds.startMs + 50) {
+    return { noteStates: allNoteStates, measures: allMeasures };
+  }
+
+  const loopLen = loopBounds.endMs - loopBounds.startMs;
+  const winStart = songTimeMs - pastSongMs;
+  const winEnd = songTimeMs + lookaheadSongMs;
+
+  const loopNotes = allNoteStates.filter(
+    (s) => s.note.startMs >= loopBounds.startMs - 1 && s.note.startMs < loopBounds.endMs - 1,
+  );
+  const loopMeasures = allMeasures.filter(
+    (m) => m.measureIndex >= loopBounds.startMeasure && m.measureIndex <= loopBounds.endMeasure,
+  );
+
+  const outMeasures: MeasureTickInfo[] = [];
+  for (const m of allMeasures) {
+    if (m.measureIndex < 0 && m.startMs >= winStart - 50 && m.startMs < loopBounds.startMs - 1) {
+      outMeasures.push(m);
+    }
+  }
+
+  const outNotes: NoteRuntimeState[] = [];
+  const maxK = Math.min(8, Math.max(0, Math.ceil((winEnd - loopBounds.startMs) / loopLen)));
+
+  for (let k = 0; k <= maxK; k += 1) {
+    const offsetMs = k * loopLen;
+    if (loopBounds.startMs + offsetMs > winEnd + 50) break;
+
+    for (const m of loopMeasures) {
+      const mStart = m.startMs + offsetMs;
+      if (mStart >= winStart - 50 && mStart <= winEnd + 50) {
+        outMeasures.push(
+          k === 0
+            ? m
+            : {
+                ...m,
+                startMs: mStart,
+                endMs: m.endMs + offsetMs,
+              },
+        );
+      }
+    }
+
+    for (const s of loopNotes) {
+      const shiftedStart = s.note.startMs + offsetMs;
+      const clippedDur = Math.min(
+        s.note.durationMs,
+        Math.max(60, loopBounds.endMs - s.note.startMs),
+      );
+      const shiftedEnd = shiftedStart + clippedDur;
+      if (shiftedEnd < winStart || shiftedStart > winEnd) continue;
+
+      if (k === 0) {
+        outNotes.push(
+          s.note.durationMs === clippedDur
+            ? s
+            : { ...s, note: { ...s.note, durationMs: clippedDur } },
+        );
+      } else {
+        outNotes.push({
+          note: {
+            ...s.note,
+            id: `${s.note.id}__loop${k}`,
+            startMs: shiftedStart,
+            durationMs: clippedDur,
+          },
+          status: 'upcoming',
+        });
+      }
+    }
+  }
+
+  return { noteStates: outNotes, measures: outMeasures };
 }

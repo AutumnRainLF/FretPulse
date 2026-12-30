@@ -196,4 +196,81 @@ describe('RhythmJudgeEngine', () => {
     expect(done.shouldFreezeClock).toBe(false);
     expect(done.events[0]?.grade).toBe('perfect');
   });
+
+  it('returns fresh noteStates array references on getSnapshot so UI memos always update', () => {
+    const engine = new RhythmJudgeEngine([makeChord('s1', 1000, 'C', 0), makeChord('s2', 2000, 'G', 7)], 'standard', false);
+    const snap1 = engine.getSnapshot();
+    const matchC: ChordEstimate = {
+      chordName: 'C',
+      rootPc: 0,
+      confidence: 0.9,
+      candidates: [{ chordName: 'C', score: 0.9 }],
+    };
+    engine.processFrame(makeFrame(1.0, null, true, false, matchC), 1000, 1.0);
+    const snap2 = engine.getSnapshot();
+
+    expect(snap2.noteStates).not.toBe(snap1.noteStates);
+    expect(snap1.noteStates[0].status).toBe('upcoming');
+    expect(snap2.noteStates[0].status).toBe('hit');
+  });
+
+  it('scopes judgment and wait mode to activeRange and excludes endMs boundary', () => {
+    const notes = [makeNote('p1', 0, 40), makeNote('l1', 1000, 45), makeNote('n1', 2000, 50)];
+    const engine = new RhythmJudgeEngine(notes, 'standard', false);
+    engine.setActiveRange({ startMs: 1000, endMs: 2000 });
+
+    // Time past p1 (0) should NOT auto-miss p1
+    const res1 = engine.processFrame(makeFrame(1.0, null, false, true), 1000, 1.0);
+    expect(res1.events).toHaveLength(0);
+    expect(engine.getSnapshot().noteStates[0].status).toBe('upcoming');
+
+    // Hitting l1 works and finishes the scoped loop range (n1 at exact endMs=2000 is excluded)
+    const res2 = engine.processFrame(makeFrame(1.0, 45, true), 1000, 1.0);
+    expect(res2.events[0]?.noteId).toBe('l1');
+    expect(engine.getSnapshot().isFinished).toBe(true);
+
+    // Wait mode ignores p1 outside range
+    engine.resetAll();
+    engine.setWaitMode(true);
+    const waitRes = engine.processFrame(makeFrame(0.5, null, false, true), 500, 1.0);
+    expect(waitRes.shouldFreezeClock).toBe(false);
+    expect(waitRes.activeTargetNoteId).toBe('l1');
+
+    // resetRange(1000, 2000) resets l1 but not n1 at exact endMs=2000
+    engine.setWaitMode(false);
+    engine.setActiveRange(null);
+    engine.processFrame(makeFrame(2.0, 50, true), 2000, 1.0);
+    expect(engine.getSnapshot().noteStates[2].status).toBe('hit');
+    engine.resetRange(1000, 2000);
+    expect(engine.getSnapshot().noteStates[1].status).toBe('upcoming');
+    expect(engine.getSnapshot().noteStates[2].status).toBe('hit');
+  });
+
+  it('updates chord voicing in place without resetting score, combo, or status', () => {
+    const chords = [makeChord('c1', 1000, 'C', 0), makeChord('c2', 2000, 'G', 7)];
+    const engine = new RhythmJudgeEngine(chords, 'standard', false);
+    const matchC: ChordEstimate = {
+      chordName: 'C',
+      rootPc: 0,
+      confidence: 0.9,
+      candidates: [{ chordName: 'C', score: 0.9 }],
+    };
+    engine.processFrame(makeFrame(1.0, null, true, false, matchC), 1000, 1.0);
+    const before = engine.getSnapshot();
+    expect(before.score).toBeGreaterThan(0);
+    expect(before.combo).toBe(1);
+
+    const updated = chords.map((c) =>
+      c.chordName === 'G' ? { ...c, voicing: [3, 5, 5, 4, 3, 3], midiPitches: [43, 50, 55, 59, 62, 67] } : c,
+    );
+    expect(engine.updateNotesInPlace(updated)).toBe(true);
+    const after = engine.getSnapshot();
+    expect(after.score).toBe(before.score);
+    expect(after.combo).toBe(1);
+    expect(after.noteStates[0].status).toBe('hit');
+    expect((after.noteStates[1].note as ChordChartNote).voicing).toEqual([3, 5, 5, 4, 3, 3]);
+
+    // Mismatched IDs return false
+    expect(engine.updateNotesInPlace([makeChord('other', 1000, 'C', 0)])).toBe(false);
+  });
 });

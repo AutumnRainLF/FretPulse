@@ -165,6 +165,8 @@ export class RhythmJudgeEngine {
   private lastHitSongMs = -10000;
   private hadSilenceSinceLastHit = true;
 
+  private activeRange: { startMs: number; endMs: number } | null = null;
+
   private waitTargetNoteId: string | null = null;
   private waitConsecutiveMatch = 0;
 
@@ -172,6 +174,32 @@ export class RhythmJudgeEngine {
     this.states = notes.map((note) => ({ note, status: 'upcoming' }));
     this.preset = preset;
     this.waitMode = waitMode;
+  }
+
+  private isInActiveRange(noteStartMs: number): boolean {
+    if (this.activeRange === null) return true;
+    return noteStartMs >= this.activeRange.startMs - 1 && noteStartMs < this.activeRange.endMs - 1;
+  }
+
+  setActiveRange(range: { startMs: number; endMs: number } | null): void {
+    this.activeRange = range ? { startMs: range.startMs, endMs: range.endMs } : null;
+    this.waitTargetNoteId = null;
+    this.waitConsecutiveMatch = 0;
+  }
+
+  getNoteStates(): readonly NoteRuntimeState[] {
+    return this.states;
+  }
+
+  updateNotesInPlace(notes: readonly ChartNote[]): boolean {
+    if (notes.length !== this.states.length) return false;
+    for (let i = 0; i < notes.length; i += 1) {
+      if (notes[i].id !== this.states[i].note.id) return false;
+    }
+    for (let i = 0; i < notes.length; i += 1) {
+      this.states[i].note = notes[i];
+    }
+    return true;
   }
 
   private getConfig(): JudgePresetConfig {
@@ -233,7 +261,9 @@ export class RhythmJudgeEngine {
 
     // WAIT MODE: freeze clock on the earliest unhit note until matched for 2 consecutive frames.
     if (this.waitMode) {
-      const nextState = this.states.find((s) => s.status === 'upcoming');
+      const nextState = this.states.find(
+        (s) => s.status === 'upcoming' && this.isInActiveRange(s.note.startMs),
+      );
       if (!nextState) {
         this.waitTargetNoteId = null;
         this.waitConsecutiveMatch = 0;
@@ -301,7 +331,7 @@ export class RhythmJudgeEngine {
 
     // NORMAL MODE: auto-miss expired notes past the Good window (+45ms grace for chord FFT fill).
     for (const state of this.states) {
-      if (state.status !== 'upcoming') continue;
+      if (state.status !== 'upcoming' || !this.isInActiveRange(state.note.startMs)) continue;
       const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
       const chordLateGrace = state.note.kind === 'chord' ? 45 : 0;
       if (realDeltaMs > windows.good + chordLateGrace) {
@@ -319,7 +349,7 @@ export class RhythmJudgeEngine {
       let bestGrade: JudgeGrade = 'good';
 
       for (const state of this.states) {
-        if (state.status !== 'upcoming') continue;
+        if (state.status !== 'upcoming' || !this.isInActiveRange(state.note.startMs)) continue;
         const realDeltaMs = (judgeTimeMs - state.note.startMs) / safeSpeed;
         const chordLateGrace = state.note.kind === 'chord' ? 45 : 0;
         if (realDeltaMs < -windows.good) break;
@@ -379,7 +409,9 @@ export class RhythmJudgeEngine {
       }
     }
 
-    const active = this.states.find((s) => s.status === 'upcoming') ?? null;
+    const active =
+      this.states.find((s) => s.status === 'upcoming' && this.isInActiveRange(s.note.startMs)) ??
+      null;
     return {
       events,
       shouldFreezeClock: false,
@@ -389,8 +421,11 @@ export class RhythmJudgeEngine {
   }
 
   resetRange(startMs: number, endMs: number = Number.POSITIVE_INFINITY): void {
+    const hasFiniteEnd = Number.isFinite(endMs);
     for (const state of this.states) {
-      if (state.note.startMs >= startMs && state.note.startMs <= endMs) {
+      const inStart = state.note.startMs >= startMs - 1;
+      const inEnd = hasFiniteEnd ? state.note.startMs < endMs - 1 : true;
+      if (inStart && inEnd) {
         state.status = 'upcoming';
         state.grade = undefined;
         state.deltaMs = undefined;
@@ -451,7 +486,9 @@ export class RhythmJudgeEngine {
       this.deltasMs.length > 0
         ? Math.round((this.deltasMs.reduce((a, b) => a + b, 0) / this.deltasMs.length) * 10) / 10
         : 0;
-    const remaining = this.states.some((s) => s.status === 'upcoming');
+    const remaining = this.states.some(
+      (s) => this.isInActiveRange(s.note.startMs) && s.status === 'upcoming',
+    );
 
     return {
       score: this.score,
@@ -464,7 +501,7 @@ export class RhythmJudgeEngine {
       completedCount,
       totalCount: this.states.length,
       isFinished: this.states.length > 0 && !remaining,
-      noteStates: this.states,
+      noteStates: this.states.map((s) => ({ ...s })),
     };
   }
 }

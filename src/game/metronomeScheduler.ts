@@ -82,10 +82,15 @@ export class MetronomeScheduler {
   private nextIndex = 0;
   private enabled = true;
   private style: MetronomeStyle = 'drums';
+  private loopEndMs: number | null = null;
 
   setBeats(beats: readonly ScheduledBeat[]): void {
     this.beats = [...beats];
     this.nextIndex = 0;
+  }
+
+  setLoopEndMs(endMs: number | null): void {
+    this.loopEndMs = endMs;
   }
 
   setEnabled(enabled: boolean): void {
@@ -117,6 +122,7 @@ export class MetronomeScheduler {
 
     while (this.nextIndex < this.beats.length) {
       const beat = this.beats[this.nextIndex];
+      if (this.loopEndMs !== null && beat.songMs >= this.loopEndMs - 5) break;
       if (beat.songMs > horizonSongMs) break;
 
       if (beat.songMs >= currentSongMs - 30) {

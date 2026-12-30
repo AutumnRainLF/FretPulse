@@ -37,6 +37,7 @@ import {
   RhythmJudgeEngine,
   buildBeatGrid,
   buildLoopBounds,
+  buildLoopRenderSlice,
   buildMeasureTimeline,
   type GameStatsSnapshot,
   type JudgeGrade,
@@ -219,6 +220,7 @@ export function PlayPage({
   const clockRef = useRef(new AudioClock(calibratedOffsetMs));
   const simCtxRef = useRef<AudioContext | null>(null);
   const engineRef = useRef<RhythmJudgeEngine | null>(null);
+  const engineKeyRef = useRef<string | null>(null);
   const metronomeRef = useRef(new MetronomeScheduler());
   const backingRef = useRef(new BackingTrackScheduler());
   const pitchDetectorRef = useRef<GuitarPitchDetector | null>(null);
@@ -313,6 +315,11 @@ export function PlayPage({
     return buildMeasureTimeline(chart.ppq, chart.tempoMap, chart.timeSignatures, totalMeasures);
   }, [chart, totalMeasures]);
 
+  const loopBounds = useMemo(
+    () => buildLoopBounds(measures, loopStartMeasure, loopEndMeasure, loopEnabled),
+    [measures, loopStartMeasure, loopEndMeasure, loopEnabled],
+  );
+
   const leadInInfo = useMemo(() => {
     const firstBpm = chart?.tempoMap[0]?.bpm ?? 100;
     const firstTs = chart?.timeSignatures[0] ?? { tick: 0, numerator: 4, denominator: 4 };
@@ -327,12 +334,46 @@ export function PlayPage({
     };
   }, [chart]);
 
+  const loopLeadIn = useMemo(() => {
+    if (loopBounds.enabled && loopBounds.startMeasure > 0 && measures[loopBounds.startMeasure - 1]) {
+      const prev = measures[loopBounds.startMeasure - 1];
+      const measureMs = Math.max(100, loopBounds.startMs - prev.startMs);
+      const beatsPerBar = Math.max(1, prev.numerator);
+      return {
+        startMs: prev.startMs,
+        beatsPerBar,
+        beatMs: measureMs / beatsPerBar,
+        measureMs,
+        totalMs: measureMs,
+      };
+    }
+    return {
+      startMs: -leadInInfo.totalMs,
+      beatsPerBar: leadInInfo.beatsPerBar,
+      beatMs: leadInInfo.beatMs,
+      measureMs: leadInInfo.measureMs,
+      totalMs: leadInInfo.totalMs,
+    };
+  }, [loopBounds, measures, leadInInfo]);
+
   const displayMeasures = useMemo(() => {
     if (!chart) return measures;
     const firstTs = chart.timeSignatures[0] ?? { tick: 0, numerator: 4, denominator: 4 };
+    if (loopBounds.enabled && loopBounds.startMeasure > 0) {
+      const leadBar = {
+        measureIndex: -1,
+        startTick: -1,
+        endTick: 0,
+        startMs: loopLeadIn.startMs,
+        endMs: loopBounds.startMs,
+        numerator: loopLeadIn.beatsPerBar,
+        denominator: firstTs.denominator,
+      };
+      return [leadBar, ...measures];
+    }
     const measureTicks = Math.round(chart.ppq * leadInInfo.beatsPerBar * (4 / Math.max(1, firstTs.denominator)));
     const leadInBars = Array.from({ length: LEAD_IN_MEASURES }, (_, i) => {
-      const idx = -LEAD_IN_MEASURES + i; // -4, -3, -2, -1
+      const idx = -LEAD_IN_MEASURES + i; // -1
       return {
         measureIndex: idx,
         startTick: idx * measureTicks,
@@ -344,17 +385,12 @@ export function PlayPage({
       };
     });
     return [...leadInBars, ...measures];
-  }, [chart, measures, leadInInfo]);
+  }, [chart, measures, leadInInfo, loopBounds, loopLeadIn]);
 
   const maxSongMs = useMemo(() => {
     if (filteredNotes.length === 0) return 4000;
     return Math.max(...filteredNotes.map((n) => n.startMs + n.durationMs)) + 1200;
   }, [filteredNotes]);
-
-  const loopBounds = useMemo(
-    () => buildLoopBounds(measures, loopStartMeasure, loopEndMeasure, loopEnabled),
-    [measures, loopStartMeasure, loopEndMeasure, loopEnabled],
-  );
 
   // Auto-load demo ASCII riff if none selected yet.
   useEffect(() => {
@@ -378,15 +414,36 @@ export function PlayPage({
   }, [chart?.id]);
 
   useEffect(() => {
-    setLoopEndMeasure((prev) => Math.min(Math.max(0, totalMeasures - 1), Math.max(prev, 0)));
+    const maxIdx = Math.max(0, totalMeasures - 1);
+    setLoopStartMeasure((prev) => Math.min(maxIdx, Math.max(prev, 0)));
+    setLoopEndMeasure((prev) => Math.min(maxIdx, Math.max(prev, 0)));
   }, [totalMeasures]);
 
   useEffect(() => {
     if (!chart || !activeTrack) {
       engineRef.current = null;
+      engineKeyRef.current = null;
       return;
     }
-    engineRef.current = new RhythmJudgeEngine(effectiveNotes, judgePreset, waitMode);
+    const nextKey = `${chart.id}|${activeTrack.id}|${practiceFilter}|${tuningPreset}|${capoFret}`;
+    if (
+      engineRef.current &&
+      engineKeyRef.current === nextKey &&
+      engineRef.current.updateNotesInPlace(effectiveNotes)
+    ) {
+      backingRef.current.setNotes(effectiveNotes);
+      setStats(engineRef.current.getSnapshot());
+      return;
+    }
+
+    const engine = new RhythmJudgeEngine(effectiveNotes, judgePreset, waitMode);
+    const range = loopBounds.enabled
+      ? { startMs: loopBounds.startMs, endMs: loopBounds.endMs }
+      : null;
+    engine.setActiveRange(range);
+    engineRef.current = engine;
+    engineKeyRef.current = nextKey;
+
     metronomeRef.current.setBeats(
       buildBeatGrid(
         chart.ppq,
@@ -397,14 +454,56 @@ export function PlayPage({
       ),
     );
     metronomeRef.current.setEnabled(metronomeOn);
+    metronomeRef.current.setLoopEndMs(loopBounds.enabled ? loopBounds.endMs : null);
     backingRef.current.setNotes(effectiveNotes);
+    backingRef.current.setActiveRange(range);
     backingRef.current.setEnabled(backingEnabled);
     backingRef.current.setTone(guitarTone);
     backingRef.current.setVolume(backingVolume);
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
-    setStats(engineRef.current.getSnapshot());
-  }, [chart, activeTrack, effectiveNotes, maxSongMs]);
+    setStats(engine.getSnapshot());
+  }, [chart, activeTrack, effectiveNotes, maxSongMs, practiceFilter, tuningPreset, capoFret]);
+
+  useEffect(() => {
+    const range = loopBounds.enabled
+      ? { startMs: loopBounds.startMs, endMs: loopBounds.endMs }
+      : null;
+    engineRef.current?.setActiveRange(range);
+    backingRef.current.setActiveRange(range);
+    metronomeRef.current.setLoopEndMs(loopBounds.enabled ? loopBounds.endMs : null);
+
+    if (sessionMode === 'idle') {
+      const previewMs = loopBounds.enabled ? loopBounds.startMs : 0;
+      clockRef.current.seekPaused(previewMs);
+      setProgressSongMs(previewMs);
+      if (engineRef.current) {
+        setStats(engineRef.current.getSnapshot());
+      }
+      return;
+    }
+
+    if ((sessionMode === 'playing' || sessionMode === 'paused') && loopBounds.enabled) {
+      const audioCtx = mic.getAudioContext() ?? simCtxRef.current;
+      const nowSec = audioCtx?.currentTime ?? 0;
+      const curMs = clockRef.current.getRawSongTimeMs(nowSec);
+      if (curMs < loopLeadIn.startMs || curMs >= loopBounds.endMs) {
+        if (sessionMode === 'playing') {
+          clockRef.current.start(nowSec, loopBounds.startMs);
+        } else {
+          clockRef.current.seekPaused(loopBounds.startMs);
+        }
+        engineRef.current?.resetRange(loopBounds.startMs, loopBounds.endMs);
+        metronomeRef.current.resetToSongMs(loopBounds.startMs);
+        backingRef.current.resetToSongMs(loopBounds.startMs);
+        frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
+        setProgressSongMs(loopBounds.startMs);
+        if (engineRef.current) {
+          setStats(engineRef.current.getSnapshot());
+        }
+      }
+    }
+  }, [loopBounds, loopLeadIn, sessionMode, mic]);
 
   useEffect(() => {
     clockRef.current.setOffsetMs(calibratedOffsetMs);
@@ -702,10 +801,15 @@ export function PlayPage({
           ? frozenRef.current.frozenMs
           : clockRef.current.getJudgeTimeMs(ctx.currentTime);
       const snap = engineRef.current.getSnapshot();
+      const inRange = (ms: number) =>
+        !loopBounds.enabled || (ms >= loopBounds.startMs - 1 && ms < loopBounds.endMs - 1);
       const target =
         snap.noteStates.find(
-          (s) => s.status === 'upcoming' && Math.abs(s.note.startMs - judgeTimeMs) <= 220,
-        ) ?? snap.noteStates.find((s) => s.status === 'upcoming');
+          (s) =>
+            s.status === 'upcoming' &&
+            inRange(s.note.startMs) &&
+            Math.abs(s.note.startMs - judgeTimeMs) <= 220,
+        ) ?? snap.noteStates.find((s) => s.status === 'upcoming' && inRange(s.note.startMs));
 
       if (!target) return;
 
@@ -756,7 +860,7 @@ export function PlayPage({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [keyboardSim, sessionMode, getActiveAudioCtx, speed, waitMode, handleJudgeEvents]);
+  }, [keyboardSim, sessionMode, getActiveAudioCtx, speed, waitMode, loopBounds, handleJudgeEvents]);
 
   // 60 FPS animation loop (drives either 3D Three.js WebGL or 2D Canvas)
   useEffect(() => {
@@ -806,12 +910,16 @@ export function PlayPage({
           }
 
           if (loopBounds.enabled && songTimeMs >= loopBounds.endMs) {
+            const loopLen = Math.max(100, loopBounds.endMs - loopBounds.startMs);
+            const overshoot = (songTimeMs - loopBounds.endMs) % loopLen;
+            const wrappedMs = loopBounds.startMs + overshoot;
             engine.resetRange(loopBounds.startMs, loopBounds.endMs);
-            clockRef.current.start(nowAudioSec, loopBounds.startMs);
+            clockRef.current.start(nowAudioSec, wrappedMs);
             metronomeRef.current.resetToSongMs(loopBounds.startMs);
             backingRef.current.resetToSongMs(loopBounds.startMs);
             frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
-            songTimeMs = loopBounds.startMs;
+            songTimeMs = wrappedMs;
+            setStats(engine.getSnapshot());
           } else if (!loopBounds.enabled && songTimeMs >= maxSongMs) {
             clockRef.current.pause(nowAudioSec);
             const finalSnap = engine.getSnapshot();
@@ -823,7 +931,15 @@ export function PlayPage({
 
         const nowMs = performance.now();
         hitEffectsRef.current = hitEffectsRef.current.filter((fx) => nowMs - fx.createdAtMs <= 550);
-        const snap = engine.getSnapshot();
+        const safeSpeed = Math.max(0.5, Math.min(1.5, speed));
+        const renderSlice = buildLoopRenderSlice(
+          engine.getNoteStates(),
+          displayMeasures,
+          loopBounds,
+          songTimeMs,
+          DEFAULT_HIGHWAY_CONFIG.lookaheadMs * safeSpeed,
+          400 * safeSpeed,
+        );
 
         if (effectiveEngine === '3d' && renderer3dRef.current && canvas3dRef.current) {
           const cssW = canvas3dRef.current.clientWidth || 720;
@@ -833,8 +949,8 @@ export function PlayPage({
             songTimeMs,
             speed,
             lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
-            noteStates: snap.noteStates,
-            measures: displayMeasures,
+            noteStates: renderSlice.noteStates,
+            measures: renderSlice.measures,
             loopBounds,
             livePitchString: livePitchRef.current.string,
             activeTargetNoteId: frozenRef.current.activeId,
@@ -861,8 +977,8 @@ export function PlayPage({
               songTimeMs,
               speed,
               lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
-              noteStates: snap.noteStates,
-              measures: displayMeasures,
+              noteStates: renderSlice.noteStates,
+              measures: renderSlice.measures,
               loopBounds,
               livePitchString: livePitchRef.current.string,
               livePitchNoteName: livePitchRef.current.noteName,
@@ -876,19 +992,19 @@ export function PlayPage({
 
         if (nowMs - lastHudUpdate >= 80) {
           lastHudUpdate = nowMs;
-          setStats(snap);
+          setStats(engine.getSnapshot());
           setProgressSongMs(songTimeMs);
           const targetStartMs = loopBounds.enabled ? loopBounds.startMs : 0;
           if (sessionMode === 'playing' && songTimeMs < targetStartMs) {
-            const elapsedLead = Math.max(0, songTimeMs - (targetStartMs - leadInInfo.totalMs));
+            const elapsedLead = Math.max(0, songTimeMs - loopLeadIn.startMs);
             const bar = Math.min(
               LEAD_IN_MEASURES,
-              Math.floor(elapsedLead / Math.max(1, leadInInfo.measureMs)) + 1,
+              Math.floor(elapsedLead / Math.max(1, loopLeadIn.measureMs)) + 1,
             );
-            const inBarMs = elapsedLead % Math.max(1, leadInInfo.measureMs);
+            const inBarMs = elapsedLead % Math.max(1, loopLeadIn.measureMs);
             const beat = Math.min(
-              leadInInfo.beatsPerBar,
-              Math.floor(inBarMs / Math.max(1, leadInInfo.beatMs)) + 1,
+              loopLeadIn.beatsPerBar,
+              Math.floor(inBarMs / Math.max(1, loopLeadIn.beatMs)) + 1,
             );
             setCountInBanner({ bar, totalBars: LEAD_IN_MEASURES, beat });
           } else {
@@ -908,7 +1024,7 @@ export function PlayPage({
     speed,
     viewMode,
     displayMeasures,
-    leadInInfo,
+    loopLeadIn,
     loopBounds,
     maxSongMs,
     effectiveEngine,
@@ -952,18 +1068,20 @@ export function PlayPage({
       await realGuitarPlayer.prepareTone(ctx, guitarTone, metronomeStyle === 'drums');
     }
 
-    const startMs = loopBounds.enabled
-      ? loopBounds.startMs - leadInInfo.totalMs
-      : -leadInInfo.totalMs;
+    const startMs = loopBounds.enabled ? loopLeadIn.startMs : -leadInInfo.totalMs;
+    const range = loopBounds.enabled
+      ? { startMs: loopBounds.startMs, endMs: loopBounds.endMs }
+      : null;
+    engineRef.current.setActiveRange(range);
     engineRef.current.resetAll();
-    if (loopBounds.enabled) {
-      engineRef.current.resetRange(loopBounds.startMs, loopBounds.endMs);
-    }
+    backingRef.current.setActiveRange(range);
+    metronomeRef.current.setLoopEndMs(loopBounds.enabled ? loopBounds.endMs : null);
     clockRef.current.setSpeed(ctx.currentTime, speed);
     clockRef.current.setOffsetMs(calibratedOffsetMs);
     clockRef.current.start(ctx.currentTime, startMs);
     metronomeRef.current.resetToSongMs(startMs);
-    backingRef.current.resetToSongMs(startMs);
+    backingRef.current.resetToSongMs(loopBounds.enabled ? loopBounds.startMs : startMs);
+    setStats(engineRef.current.getSnapshot());
     pitchDetectorRef.current?.reset();
     onsetDetectorRef.current?.reset();
     chordDetectorRef.current?.reset();
@@ -1009,19 +1127,47 @@ export function PlayPage({
     setSessionMode('result');
   };
 
-  const upcomingChords = useMemo(() => {
+  const { activeTargetChord, nextTargetChord } = useMemo(() => {
     const states = stats?.noteStates ?? [];
-    const list: ChordChartNote[] = [];
-    for (const s of states) {
-      if (s.status === 'upcoming' && s.note.kind === 'chord') {
-        list.push(s.note);
-        if (list.length >= 2) break;
+    const chordStates = states.filter(
+      (s): s is typeof s & { note: ChordChartNote } =>
+        s.note.kind === 'chord' &&
+        (!loopBounds.enabled ||
+          (s.note.startMs >= loopBounds.startMs - 1 && s.note.startMs < loopBounds.endMs - 1)),
+    );
+    if (chordStates.length === 0) {
+      return { activeTargetChord: null, nextTargetChord: null };
+    }
+    const activeIdx = chordStates.findIndex((s) => s.status === 'upcoming');
+    const activeChord =
+      activeIdx >= 0
+        ? chordStates[activeIdx].note
+        : loopBounds.enabled
+          ? chordStates[0].note
+          : chordStates[chordStates.length - 1].note;
+
+    let nextChord: ChordChartNote | null = null;
+    const scanStart = activeIdx >= 0 ? activeIdx + 1 : 0;
+    for (let i = scanStart; i < chordStates.length; i += 1) {
+      if (chordStates[i].note.chordName !== activeChord.chordName) {
+        nextChord = chordStates[i].note;
+        break;
       }
     }
-    return list;
-  }, [stats?.noteStates]);
+    if (!nextChord && loopBounds.enabled && activeIdx > 0) {
+      for (let i = 0; i < activeIdx; i += 1) {
+        if (chordStates[i].note.chordName !== activeChord.chordName) {
+          nextChord = chordStates[i].note;
+          break;
+        }
+      }
+    }
+    if (!nextChord && activeIdx >= 0 && activeIdx + 1 < chordStates.length) {
+      nextChord = chordStates[activeIdx + 1].note;
+    }
 
-  const activeTargetChord = upcomingChords[0] ?? null;
+    return { activeTargetChord: activeChord, nextTargetChord: nextChord };
+  }, [stats?.noteStates, loopBounds.enabled, loopBounds.startMs, loopBounds.endMs]);
   const activeVoicingOptions = useMemo(() => {
     if (!activeTargetChord) return [];
     return lookupChordVoicingOptions(activeTargetChord.chordName, activeTuningSpec.midi);
@@ -1067,6 +1213,11 @@ export function PlayPage({
             </span>
           </div>
           <div className="hud-mini-meta">
+            {loopBounds.enabled && (
+              <span className="pill-summary">
+                循环 M{loopBounds.startMeasure + 1}–M{loopBounds.endMeasure + 1}
+              </span>
+            )}
             <span className="pill-summary">
               {sessionMode === 'playing' ? '演奏中' : sessionMode === 'paused' ? '已暂停' : '待机'}
             </span>
@@ -1075,9 +1226,21 @@ export function PlayPage({
 
         {/* Song Timeline Progress & Color-Coded Hit Map */}
         <div className="song-hitmap-bar" aria-label="乐曲进度与命中热力刻度">
+          {loopBounds.enabled && (
+            <div
+              className="hitmap-loop-range"
+              style={{
+                left: `${Math.max(0, Math.min(100, (loopBounds.startMs / Math.max(1, maxSongMs)) * 100))}%`,
+                width: `${Math.max(1, Math.min(100, ((loopBounds.endMs - loopBounds.startMs) / Math.max(1, maxSongMs)) * 100))}%`,
+              }}
+            />
+          )}
           <div className="hitmap-fill" style={{ width: `${progressPct}%` }} />
           {(stats?.noteStates ?? []).map((st) => {
             const leftPct = Math.max(0, Math.min(100, (st.note.startMs / Math.max(1, maxSongMs)) * 100));
+            const outOfLoop =
+              loopBounds.enabled &&
+              (st.note.startMs < loopBounds.startMs - 1 || st.note.startMs >= loopBounds.endMs - 1);
             const tickCls =
               st.status === 'missed'
                 ? 'grade-miss'
@@ -1087,7 +1250,7 @@ export function PlayPage({
             return (
               <span
                 key={st.note.id}
-                className={`hitmap-tick ${tickCls}`}
+                className={`hitmap-tick ${tickCls}${outOfLoop ? ' out-of-loop' : ''}`}
                 style={{ left: `${leftPct}%` }}
               />
             );
@@ -1176,8 +1339,8 @@ export function PlayPage({
                         ? '↓'
                         : '↕'}
                   </span>
-                  {upcomingChords[1] && (
-                    <span className="right-chord-next">→ {upcomingChords[1].chordName}</span>
+                  {nextTargetChord && (
+                    <span className="right-chord-next">→ {nextTargetChord.chordName}</span>
                   )}
                 </div>
                 <ChordSvg
@@ -1533,7 +1696,7 @@ export function PlayPage({
       {hasChords && (
         <ChordDiagramCard
           targetChord={activeTargetChord}
-          nextChord={upcomingChords[1] ?? null}
+          nextChord={nextTargetChord}
           liveChord={liveChord}
           chroma={liveChroma}
           voicingOptions={activeVoicingOptions}

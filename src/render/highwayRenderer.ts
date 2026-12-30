@@ -130,13 +130,33 @@ export function renderHighway(params: HighwayRenderParams): void {
     const travelW = width - hitX - 24;
     const timeToX = (ms: number) => hitX + ((ms - songTimeMs) / safeLookaheadSongMs) * travelW;
 
-    // A-B Loop shading
-    if (loopBounds && loopBounds.enabled) {
-      const lx1 = Math.max(padLeft, timeToX(loopBounds.startMs));
-      const lx2 = Math.min(width, timeToX(loopBounds.endMs));
-      if (lx2 > lx1) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
-        ctx.fillRect(lx1, padTop, lx2 - lx1, laneHeight * 6);
+    // A-B Loop shading & glowing boundary lines
+    if (loopBounds && loopBounds.enabled && loopBounds.endMs > loopBounds.startMs + 50) {
+      const loopLen = loopBounds.endMs - loopBounds.startMs;
+      const startCycle = Math.max(0, Math.floor((songTimeMs - pastSongMs - loopBounds.startMs) / loopLen));
+      const lxStart = Math.max(padLeft, timeToX(loopBounds.startMs));
+      if (lxStart < width) {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+        ctx.fillRect(lxStart, padTop, width - lxStart, laneHeight * 6);
+      }
+      for (let k = startCycle; k <= startCycle + 5; k += 1) {
+        const bMs = loopBounds.startMs + k * loopLen;
+        if (bMs < songTimeMs - pastSongMs) continue;
+        if (bMs > songTimeMs + safeLookaheadSongMs) break;
+        const bx = timeToX(bMs);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(bx, padTop - 4);
+        ctx.lineTo(bx, padTop + laneHeight * 6 + 4);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = '#22d3ee';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('A-B', bx, padTop - 20);
       }
     }
 
@@ -321,6 +341,15 @@ export function renderHighway(params: HighwayRenderParams): void {
     const travelH = hitY - 26;
     const timeToY = (ms: number) => hitY - ((ms - songTimeMs) / safeLookaheadSongMs) * travelH;
 
+    // A-B Loop subtle background tint over lane area
+    if (loopBounds && loopBounds.enabled && loopBounds.endMs > loopBounds.startMs + 50) {
+      const lyBottom = Math.min(hitY + 12, timeToY(loopBounds.startMs));
+      if (lyBottom > 16) {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.07)';
+        ctx.fillRect(padX, 16, laneW * 6, lyBottom - 16);
+      }
+    }
+
     // Lanes
     for (let i = 0; i < 6; i += 1) {
       const sNum = (6 - i) as GuitarStringNumber;
@@ -340,7 +369,10 @@ export function renderHighway(params: HighwayRenderParams): void {
       ctx.fillText(STRING_LABELS[sNum], cx, hitY + 28);
     }
 
-    // Measure lines
+    // Measure lines & labels
+    ctx.font = '11px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
     for (const m of measures) {
       if (m.startMs < songTimeMs - pastSongMs || m.startMs > songTimeMs + safeLookaheadSongMs) continue;
       const y = timeToY(m.startMs);
@@ -350,6 +382,42 @@ export function renderHighway(params: HighwayRenderParams): void {
       ctx.moveTo(padX, y);
       ctx.lineTo(width - padX, y);
       ctx.stroke();
+
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.7)';
+      const mLabel = m.measureIndex < 0 ? '预备' : `M${m.measureIndex + 1}`;
+      ctx.fillText(mLabel, padX - 8, y);
+    }
+
+    // A-B Loop glowing horizontal boundary lines & LOOP A badge
+    if (loopBounds && loopBounds.enabled && loopBounds.endMs > loopBounds.startMs + 50) {
+      const loopLen = loopBounds.endMs - loopBounds.startMs;
+      const startCycle = Math.max(0, Math.floor((songTimeMs - pastSongMs - loopBounds.startMs) / loopLen));
+      for (let k = startCycle; k <= startCycle + 5; k += 1) {
+        const bMs = loopBounds.startMs + k * loopLen;
+        if (bMs < songTimeMs - pastSongMs) continue;
+        if (bMs > songTimeMs + safeLookaheadSongMs) break;
+        const by = timeToY(bMs);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 4]);
+        ctx.shadowColor = 'rgba(34, 211, 238, 0.65)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(padX - 6, by);
+        ctx.lineTo(width - padX + 6, by);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = 'rgba(14, 116, 144, 0.9)';
+        drawRoundRect(ctx, width - padX + 10, by - 9, 44, 18, 5);
+        ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = 'bold 9px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('LOOP A', width - padX + 32, by + 0.5);
+      }
     }
 
     // Hit line

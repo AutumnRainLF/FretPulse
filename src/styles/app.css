@@ -2665,6 +2665,17 @@ body {
   overflow: hidden;
 }
 
+.hitmap-loop-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(34, 211, 238, 0.16);
+  border-left: 2px solid #22d3ee;
+  border-right: 2px solid #22d3ee;
+  pointer-events: none;
+  z-index: 1;
+}
+
 .hitmap-fill {
   position: absolute;
   top: 0;
@@ -2684,6 +2695,7 @@ body {
 }
 
 .hitmap-tick.upcoming { background: rgba(148, 163, 184, 0.3); }
+.hitmap-tick.out-of-loop { opacity: 0.25; }
 .hitmap-tick.grade-perfect { background: #34d399; }
 .hitmap-tick.grade-great { background: #38bdf8; }
 .hitmap-tick.grade-good { background: #f59e0b; }

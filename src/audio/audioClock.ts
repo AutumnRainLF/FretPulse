@@ -34,6 +34,11 @@ export class AudioClock {
     this.running = true;
   }
 
+  seekPaused(songMs: number): void {
+    this.pausedAtSongMs = Number.isFinite(songMs) ? songMs : 0;
+    this.running = false;
+  }
+
   setSpeed(audioTimeSec: number, nextSpeed: number): void {
     const currentSongMs = this.getRawSongTimeMs(audioTimeSec);
     this.speedMultiplier = clampSpeed(nextSpeed);

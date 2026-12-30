@@ -17,8 +17,10 @@ export {
 
 export {
   buildLoopBounds,
+  buildLoopRenderSlice,
   buildMeasureTimeline,
   type LoopBounds,
+  type LoopRenderSlice,
   type MeasureTickInfo,
 } from './loopController';
 
