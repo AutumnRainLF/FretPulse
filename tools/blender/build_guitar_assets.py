@@ -467,84 +467,102 @@ def build_guitar_neck():
 
 
 def build_note_gem():
+    """
+    3-layer sculpted hexagonal guitar pick crystal (~0.84 x 0.34 x 0.72 in Three.js X, Y, Z):
+      - NoteGemBase : dark brushed-metal beveled cradle base
+      - NoteGemBody : domed faceted hexagonal crystal crown (tinted per string in Three.js)
+      - NoteGemRim  : glowing precision waist collar
+    """
     clear_scene()
 
+    mat_base = make_pbr_mat(
+        "GemBase",
+        base_color=(0.06, 0.08, 0.11, 1.0),
+        metallic=0.72,
+        roughness=0.45,
+    )
     mat_body = make_pbr_mat(
         "GemBody",
         base_color=(0.22, 0.72, 0.94, 1.0),
-        metallic=0.18,
-        roughness=0.34,
+        metallic=0.16,
+        roughness=0.24,
         emission=(0.22, 0.72, 0.94, 1.0),
         emission_strength=0.18,
     )
     mat_rim = make_pbr_mat(
         "GemRim",
-        base_color=(0.76, 0.80, 0.86, 1.0),
-        metallic=0.76,
-        roughness=0.32,
+        base_color=(0.82, 0.88, 0.95, 1.0),
+        metallic=0.82,
+        roughness=0.22,
     )
 
+    # Slightly rounded guitar-pick hexagonal profile in X-Y (maps to X-Z in Three.js)
+    pts = [
+        (-0.42, -0.06),
+        (-0.26, -0.34),
+        (0.26, -0.34),
+        (0.42, -0.06),
+        (0.24, 0.34),
+        (-0.24, 0.34),
+    ]
+    n = len(pts)
+
+    # 1. Dark brushed metal cradle base (z = -0.15..-0.07)
+    base_mesh = bpy.data.meshes.new("NoteGemBase_Mesh")
+    base_obj = bpy.data.objects.new("NoteGemBase", base_mesh)
+    bpy.context.collection.objects.link(base_obj)
+    bmb = bmesh.new()
+    b_bot = [bmb.verts.new((x * 1.04, y * 1.04, -0.15)) for x, y in pts]
+    b_top = [bmb.verts.new((x * 1.07, y * 1.07, -0.07)) for x, y in pts]
+    bmb.faces.new(list(reversed(b_bot)))
+    bmb.faces.new(b_top)
+    for i in range(n):
+        j = (i + 1) % n
+        bmb.faces.new((b_bot[i], b_bot[j], b_top[j], b_top[i]))
+    bmesh.ops.bevel(bmb, geom=list(bmb.edges), offset=0.016, segments=1, affect='EDGES', clamp_overlap=True)
+    bmb.to_mesh(base_mesh)
+    bmb.free()
+    for poly in base_mesh.polygons:
+        poly.use_smooth = True
+    base_obj.data.materials.append(mat_base)
+
+    # 2. Domed faceted hexagonal crystal crown (z = -0.06..+0.15)
     mesh = bpy.data.meshes.new("NoteGemBody_Mesh")
     obj = bpy.data.objects.new("NoteGemBody", mesh)
     bpy.context.collection.objects.link(obj)
-
     bm = bmesh.new()
-    pts = [
-        (-0.40, -0.08),
-        (-0.24, -0.32),
-        (0.24, -0.32),
-        (0.40, -0.08),
-        (0.22, 0.31),
-        (-0.22, 0.31),
-    ]
-    h = 0.14
-    bot = [bm.verts.new((x, y, -h)) for x, y in pts]
-    top = [bm.verts.new((x * 0.86, y * 0.86, h)) for x, y in pts]
+    bot = [bm.verts.new((x * 0.96, y * 0.96, -0.06)) for x, y in pts]
+    mid = [bm.verts.new((x * 0.90, y * 0.90, 0.06)) for x, y in pts]
+    top = [bm.verts.new((x * 0.62, y * 0.62, 0.15)) for x, y in pts]
     bm.faces.new(list(reversed(bot)))
     bm.faces.new(top)
-    n = len(pts)
     for i in range(n):
         j = (i + 1) % n
-        bm.faces.new((bot[i], bot[j], top[j], top[i]))
-
-    bmesh.ops.bevel(
-        bm,
-        geom=list(bm.edges),
-        offset=0.042,
-        segments=2,
-        affect='EDGES',
-        clamp_overlap=True,
-    )
+        bm.faces.new((bot[i], bot[j], mid[j], mid[i]))
+        bm.faces.new((mid[i], mid[j], top[j], top[i]))
+    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.022, segments=2, affect='EDGES', clamp_overlap=True)
     bm.to_mesh(mesh)
     bm.free()
     for poly in mesh.polygons:
         poly.use_smooth = True
     obj.data.materials.append(mat_body)
 
+    # 3. Precision glowing waist collar rim (z = -0.07..+0.01)
     rim_mesh = bpy.data.meshes.new("NoteGemRim_Mesh")
     rim_obj = bpy.data.objects.new("NoteGemRim", rim_mesh)
     bpy.context.collection.objects.link(rim_obj)
-
     bm2 = bmesh.new()
-    outer = [bm2.verts.new((x * 1.03, y * 1.03, -0.055)) for x, y in pts]
-    outer_top = [bm2.verts.new((x * 1.03, y * 1.03, 0.025)) for x, y in pts]
-    inner = [bm2.verts.new((x * 0.90, y * 0.90, -0.055)) for x, y in pts]
-    inner_top = [bm2.verts.new((x * 0.90, y * 0.90, 0.025)) for x, y in pts]
+    outer = [bm2.verts.new((x * 1.07, y * 1.07, -0.07)) for x, y in pts]
+    outer_top = [bm2.verts.new((x * 1.05, y * 1.05, 0.01)) for x, y in pts]
+    inner = [bm2.verts.new((x * 0.91, y * 0.91, -0.07)) for x, y in pts]
+    inner_top = [bm2.verts.new((x * 0.91, y * 0.91, 0.01)) for x, y in pts]
     for i in range(n):
         j = (i + 1) % n
         bm2.faces.new((outer[i], outer[j], outer_top[j], outer_top[i]))
         bm2.faces.new((inner_top[i], inner_top[j], inner[j], inner[i]))
         bm2.faces.new((outer_top[i], outer_top[j], inner_top[j], inner_top[i]))
         bm2.faces.new((inner[i], inner[j], outer[j], outer[i]))
-
-    bmesh.ops.bevel(
-        bm2,
-        geom=list(bm2.edges),
-        offset=0.01,
-        segments=1,
-        affect='EDGES',
-        clamp_overlap=True,
-    )
+    bmesh.ops.bevel(bm2, geom=list(bm2.edges), offset=0.008, segments=1, affect='EDGES', clamp_overlap=True)
     bm2.to_mesh(rim_mesh)
     bm2.free()
     for poly in rim_mesh.polygons:
@@ -555,37 +573,57 @@ def build_note_gem():
 
 
 def build_chord_bar():
+    """
+    Dual-rail chord strike beam:
+      - ChordBarBase : dark recessed metal sled
+      - ChordBarBody : twin-beveled glowing strike prism
+      - ChordCap_L/R : brushed titanium tapered end-caps
+    """
     clear_scene()
 
+    mat_base = make_pbr_mat(
+        "ChordBase",
+        base_color=(0.06, 0.08, 0.11, 1.0),
+        metallic=0.72,
+        roughness=0.44,
+    )
     mat_body = make_pbr_mat(
         "ChordBody",
         base_color=(0.90, 0.60, 0.14, 1.0),
-        metallic=0.2,
-        roughness=0.38,
+        metallic=0.18,
+        roughness=0.28,
         emission=(0.90, 0.60, 0.14, 1.0),
-        emission_strength=0.2,
+        emission_strength=0.22,
     )
     mat_cap = make_pbr_mat(
         "ChordCap",
-        base_color=(0.74, 0.78, 0.84, 1.0),
-        metallic=0.76,
-        roughness=0.36,
+        base_color=(0.76, 0.80, 0.86, 1.0),
+        metallic=0.78,
+        roughness=0.32,
     )
 
     add_beveled_box(
+        "ChordBarBase",
+        size=(5.65, 0.62, 0.09),
+        location=(0.0, 0.0, -0.09),
+        bevel_width=0.025,
+        segments=1,
+        mat=mat_base,
+    )
+    add_beveled_box(
         "ChordBarBody",
-        size=(5.45, 0.52, 0.22),
-        location=(0.0, 0.0, 0.0),
-        bevel_width=0.045,
+        size=(5.40, 0.46, 0.20),
+        location=(0.0, 0.0, 0.03),
+        bevel_width=0.05,
         segments=2,
         mat=mat_body,
     )
     for side in (-1.0, 1.0):
         add_beveled_box(
             f"ChordCap_{'L' if side < 0 else 'R'}",
-            size=(0.24, 0.58, 0.26),
-            location=(side * 2.81, 0.0, 0.0),
-            bevel_width=0.035,
+            size=(0.28, 0.64, 0.28),
+            location=(side * 2.83, 0.0, -0.01),
+            bevel_width=0.045,
             segments=2,
             mat=mat_cap,
         )

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { ChordChartNote } from '../chart';
+import type { ChordBarreSpec, ChordChartNote, ChordVoicingOption } from '../chart';
 import { NOTE_NAMES } from '../dsp/musicTheory';
 import type { ChordEstimate } from '../dsp/types';
 import { computeChordDiagramLayout } from '../render';
@@ -9,6 +9,11 @@ export interface ChordDiagramCardProps {
   nextChord: ChordChartNote | null;
   liveChord: ChordEstimate | null;
   chroma: Float32Array;
+  voicingOptions?: readonly ChordVoicingOption[];
+  selectedVoicingId?: string;
+  showFingers?: boolean;
+  onSelectVoicing?: (chordName: string, voicingId: string) => void;
+  onToggleShowFingers?: () => void;
 }
 
 const STRUM_LABEL: Record<NonNullable<ChordChartNote['strumDir']>, string> = {
@@ -17,12 +22,25 @@ const STRUM_LABEL: Record<NonNullable<ChordChartNote['strumDir']>, string> = {
   auto: '↕ 扫弦',
 };
 
-function ChordSvg({
-  voicing,
-}: {
+export interface ChordSvgProps {
   voicing: ReadonlyArray<number | null> | undefined;
-}) {
-  const layout = useMemo(() => computeChordDiagramLayout(voicing, 5), [voicing]);
+  fingers?: ReadonlyArray<number | null>;
+  barre?: ChordBarreSpec;
+  showFingers?: boolean;
+  compact?: boolean;
+}
+
+export function ChordSvg({
+  voicing,
+  fingers,
+  barre,
+  showFingers = true,
+  compact = false,
+}: ChordSvgProps) {
+  const layout = useMemo(
+    () => computeChordDiagramLayout(voicing, 5, fingers, barre),
+    [voicing, fingers, barre],
+  );
   const width = 152;
   const height = 148;
   const padLeft = 26;
@@ -32,11 +50,24 @@ function ChordSvg({
   const stringGap = gridW / 5;
   const fretGap = gridH / layout.fretsToShow;
 
+  const barreX1 = layout.barre ? padLeft + layout.barre.fromString * stringGap - 7 : 0;
+  const barreX2 = layout.barre ? padLeft + layout.barre.toString * stringGap + 7 : 0;
+  const barreY = layout.barre ? padTop + (layout.barre.relativeFret - 0.5) * fretGap - 7 : 0;
+
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="chord-svg" aria-label="吉他和弦指法图">
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className={compact ? 'chord-svg chord-svg-compact' : 'chord-svg'}
+      aria-label="吉他和弦指法图"
+    >
       {/* Base fret indicator */}
       {layout.baseFret > 1 ? (
-        <text x={padLeft - 8} y={padTop + fretGap * 0.65} className="chord-base-fret" textAnchor="end">
+        <text
+          x={padLeft - 8}
+          y={padTop + fretGap * 0.65}
+          className="chord-base-fret"
+          textAnchor="end"
+        >
           {layout.baseFret}fr
         </text>
       ) : (
@@ -80,7 +111,13 @@ function ChordSvg({
         const cx = padLeft + sIdx * stringGap;
         if (marker === 'mute') {
           return (
-            <text key={`m-${sIdx}`} x={cx} y={padTop - 9} textAnchor="middle" className="chord-mute">
+            <text
+              key={`m-${sIdx}`}
+              x={cx}
+              y={padTop - 9}
+              textAnchor="middle"
+              className="chord-mute"
+            >
               ×
             </text>
           );
@@ -99,15 +136,48 @@ function ChordSvg({
         return null;
       })}
 
+      {/* Barre arc/pill spanning strings */}
+      {layout.barre && (
+        <g>
+          <rect
+            x={barreX1}
+            y={barreY}
+            width={Math.max(16, barreX2 - barreX1)}
+            height={14}
+            rx={7}
+            className="chord-barre"
+          />
+          {showFingers && (
+            <text
+              x={(barreX1 + barreX2) / 2}
+              y={barreY + 10.5}
+              textAnchor="middle"
+              className="chord-dot-text"
+            >
+              {layout.barre.finger}
+            </text>
+          )}
+        </g>
+      )}
+
       {/* Finger dots */}
       {layout.dots.map((dot) => {
+        const coveredByBarre =
+          layout.barre &&
+          dot.relativeFret === layout.barre.relativeFret &&
+          dot.stringIndex >= layout.barre.fromString &&
+          dot.stringIndex <= layout.barre.toString &&
+          dot.finger === layout.barre.finger;
+        if (coveredByBarre) return null;
+
         const cx = padLeft + dot.stringIndex * stringGap;
         const cy = padTop + (dot.relativeFret - 0.5) * fretGap;
+        const innerLabel = showFingers && dot.finger ? String(dot.finger) : String(dot.fret);
         return (
           <g key={`d-${dot.stringIndex}-${dot.fret}`}>
             <circle cx={cx} cy={cy} r={8.5} className="chord-dot" />
             <text x={cx} y={cy + 3.5} textAnchor="middle" className="chord-dot-text">
-              {dot.fret}
+              {innerLabel}
             </text>
           </g>
         );
@@ -121,10 +191,18 @@ export function ChordDiagramCard({
   nextChord,
   liveChord,
   chroma,
+  voicingOptions = [],
+  selectedVoicingId,
+  showFingers = true,
+  onSelectVoicing,
+  onToggleShowFingers,
 }: ChordDiagramCardProps) {
   const isMatched =
     Boolean(targetChord && liveChord) &&
     liveChord!.chordName.toLowerCase() === targetChord!.chordName.toLowerCase();
+
+  const activeOpt =
+    voicingOptions.find((o) => o.id === selectedVoicingId) ?? voicingOptions[0];
 
   return (
     <section className="panel chord-panel">
@@ -141,7 +219,37 @@ export function ChordDiagramCard({
               <span className="next-chord-pill">下一和弦：{nextChord.chordName}</span>
             )}
           </div>
-          <ChordSvg voicing={targetChord?.voicing} />
+          <ChordSvg
+            voicing={activeOpt?.voicing ?? targetChord?.voicing}
+            fingers={activeOpt?.fingers}
+            barre={activeOpt?.barre}
+            showFingers={showFingers}
+          />
+          {targetChord && (voicingOptions.length > 1 || onToggleShowFingers) && (
+            <div className="voicing-chips-row">
+              {voicingOptions.length > 1 &&
+                onSelectVoicing &&
+                voicingOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`voicing-chip ${activeOpt?.id === opt.id ? 'active' : ''}`}
+                    onClick={() => onSelectVoicing(targetChord.chordName, opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              {onToggleShowFingers && (
+                <button
+                  type="button"
+                  className="voicing-chip voicing-mode-chip"
+                  onClick={onToggleShowFingers}
+                >
+                  {showFingers ? '指法' : '品位'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="chord-live-block">

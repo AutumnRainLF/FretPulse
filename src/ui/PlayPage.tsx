@@ -13,6 +13,8 @@ import {
 import {
   DEMO_CHART_PRESETS,
   compileChartFromText,
+  computeVoicingMidiPitches,
+  lookupChordVoicingOptions,
   type ChartDocument,
   type ChordChartNote,
   type GuitarStringNumber,
@@ -55,7 +57,7 @@ import {
   type RenderEngineMode,
   type ThemeId,
 } from '../storage';
-import { ChordDiagramCard } from './ChordDiagramCard';
+import { ChordDiagramCard, ChordSvg } from './ChordDiagramCard';
 import {
   IconCamera,
   IconCube,
@@ -207,6 +209,8 @@ export function PlayPage({
   } | null>(null);
   const judgeSeqRef = useRef(0);
   const judgeClearTimerRef = useRef<number | null>(null);
+  const [selectedVoicings, setSelectedVoicings] = useState<Record<string, string>>({});
+  const [showFingers, setShowFingers] = useState(true);
 
   const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
   const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
@@ -251,10 +255,25 @@ export function PlayPage({
     return activeTrack.notes;
   }, [activeTrack, practiceFilter]);
 
-  const effectiveNotes = useMemo(
-    () => applyTuningAndCapoToNotes(filteredNotes, tuningPreset, capoFret),
-    [filteredNotes, tuningPreset, capoFret],
-  );
+  const activeTuningSpec = useMemo(() => getTuningPreset(tuningPreset), [tuningPreset]);
+
+  const effectiveNotes = useMemo(() => {
+    const transposed = applyTuningAndCapoToNotes(filteredNotes, tuningPreset, capoFret);
+    if (Object.keys(selectedVoicings).length === 0) return transposed;
+    return transposed.map((note) => {
+      if (note.kind !== 'chord') return note;
+      const chosenId = selectedVoicings[note.chordName];
+      if (!chosenId) return note;
+      const opts = lookupChordVoicingOptions(note.chordName, activeTuningSpec.midi);
+      const chosen = opts.find((o) => o.id === chosenId);
+      if (!chosen) return note;
+      return {
+        ...note,
+        voicing: chosen.voicing,
+        midiPitches: computeVoicingMidiPitches(chosen.voicing, activeTuningSpec.midi, capoFret),
+      };
+    });
+  }, [filteredNotes, tuningPreset, capoFret, selectedVoicings, activeTuningSpec.midi]);
 
   const activeStringSpecs = useMemo(
     () => buildGuitarStringSpecs(tuningPreset, capoFret, a4Hz),
@@ -262,7 +281,13 @@ export function PlayPage({
   );
   const activeStringSpecsRef = useRef(activeStringSpecs);
   activeStringSpecsRef.current = activeStringSpecs;
-  const activeTuningSpec = useMemo(() => getTuningPreset(tuningPreset), [tuningPreset]);
+  const activeStringLabels = useMemo(
+    () =>
+      activeStringSpecs.map(
+        (s) => `${s.stringNumber}${s.stringNumber === 1 ? s.noteName.replace(/\d+$/, '').toLowerCase() : s.noteName.replace(/\d+$/, '')}`,
+      ),
+    [activeStringSpecs],
+  );
 
   const hasChords = useMemo(
     () => filteredNotes.some((n) => n.kind === 'chord'),
@@ -488,6 +513,10 @@ export function PlayPage({
   useEffect(() => {
     renderer3dRef.current?.setCameraPreset(cameraPreset);
   }, [cameraPreset]);
+
+  useEffect(() => {
+    renderer3dRef.current?.setStringLabels(activeStringLabels);
+  }, [activeStringLabels, effectiveEngine, sessionMode]);
 
   useEffect(() => {
     onPlayingStateChange?.(sessionMode === 'playing');
@@ -992,6 +1021,22 @@ export function PlayPage({
     return list;
   }, [stats?.noteStates]);
 
+  const activeTargetChord = upcomingChords[0] ?? null;
+  const activeVoicingOptions = useMemo(() => {
+    if (!activeTargetChord) return [];
+    return lookupChordVoicingOptions(activeTargetChord.chordName, activeTuningSpec.midi);
+  }, [activeTargetChord?.chordName, activeTuningSpec.midi]);
+
+  const activeSelectedVoicingId = activeTargetChord
+    ? selectedVoicings[activeTargetChord.chordName] ?? activeVoicingOptions[0]?.id
+    : undefined;
+  const activeVoicingOption =
+    activeVoicingOptions.find((o) => o.id === activeSelectedVoicingId) ?? activeVoicingOptions[0];
+
+  const handleSelectVoicing = useCallback((chordName: string, voicingId: string) => {
+    setSelectedVoicings((prev) => ({ ...prev, [chordName]: voicingId }));
+  }, []);
+
   if (sessionMode === 'result' && chart && activeTrack && stats) {
     return (
       <ResultPage
@@ -1050,7 +1095,7 @@ export function PlayPage({
           <span className="hitmap-head" style={{ left: `${progressPct}%` }} />
         </div>
 
-        <div className="highway-stage-layout">
+        <div className={`highway-stage-layout ${hasChords ? 'has-chord-rail' : ''}`}>
           <div className="highway-stage">
             {effectiveEngine === '3d' ? (
               <canvas
@@ -1119,6 +1164,51 @@ export function PlayPage({
               <span className="rc-pill g-good">Gd {stats?.counts.good ?? 0}</span>
               <span className="rc-pill g-miss">M {stats?.counts.miss ?? 0}</span>
             </div>
+
+            {hasChords && activeTargetChord && (
+              <div key={activeTargetChord.chordName} className="right-chord-card">
+                <div className="right-chord-head">
+                  <strong>{activeTargetChord.chordName}</strong>
+                  <span className="right-chord-arrow">
+                    {activeTargetChord.strumDir === 'up'
+                      ? '↑'
+                      : activeTargetChord.strumDir === 'down'
+                        ? '↓'
+                        : '↕'}
+                  </span>
+                  {upcomingChords[1] && (
+                    <span className="right-chord-next">→ {upcomingChords[1].chordName}</span>
+                  )}
+                </div>
+                <ChordSvg
+                  voicing={activeVoicingOption?.voicing ?? activeTargetChord.voicing}
+                  fingers={activeVoicingOption?.fingers}
+                  barre={activeVoicingOption?.barre}
+                  showFingers={showFingers}
+                  compact
+                />
+                <div className="voicing-chips-row compact">
+                  {activeVoicingOptions.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`voicing-chip ${activeVoicingOption?.id === opt.id ? 'active' : ''}`}
+                      onClick={() => handleSelectVoicing(activeTargetChord.chordName, opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="voicing-chip voicing-mode-chip"
+                    onClick={() => setShowFingers((v) => !v)}
+                    title="切换显示手指编号 / 品位数字"
+                  >
+                    {showFingers ? '指' : '品'}
+                  </button>
+                </div>
+              </div>
+            )}
           </aside>
         </div>
 
@@ -1442,10 +1532,15 @@ export function PlayPage({
 
       {hasChords && (
         <ChordDiagramCard
-          targetChord={upcomingChords[0] ?? null}
+          targetChord={activeTargetChord}
           nextChord={upcomingChords[1] ?? null}
           liveChord={liveChord}
           chroma={liveChroma}
+          voicingOptions={activeVoicingOptions}
+          selectedVoicingId={activeSelectedVoicingId}
+          showFingers={showFingers}
+          onSelectVoicing={handleSelectVoicing}
+          onToggleShowFingers={() => setShowFingers((v) => !v)}
         />
       )}
     </div>

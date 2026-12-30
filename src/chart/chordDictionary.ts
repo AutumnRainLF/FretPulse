@@ -9,6 +9,25 @@ export interface ChordDefinition {
   midiPitches: number[];
 }
 
+export interface ChordBarreSpec {
+  fret: number;
+  /** 0 = low E (string 6) .. 5 = high e (string 1) */
+  fromString: number;
+  toString: number;
+  finger: number;
+}
+
+export interface ChordVoicingOption {
+  id: string;
+  label: string;
+  difficulty: 'easy' | 'standard' | 'barre';
+  /** Low E (string 6) to high e (string 1); null = muted/unplayed */
+  voicing: Array<number | null>;
+  /** Recommended left-hand finger numbers (1=index..4=pinky) aligned with voicing */
+  fingers: Array<number | null>;
+  barre?: ChordBarreSpec;
+}
+
 const ROOT_TO_PC: Record<string, number> = {
   C: 0,
   'C#': 1,
@@ -45,51 +64,594 @@ const QUALITY_INTERVALS: Record<string, number[]> = {
   aug: [0, 4, 8],
 };
 
-/** Curated standard-tuning guitar voicings (low E to high e). */
-const CURATED_VOICINGS: Record<string, Array<number | null>> = {
-  C: [null, 3, 2, 0, 1, 0],
-  D: [null, null, 0, 2, 3, 2],
-  E: [0, 2, 2, 1, 0, 0],
-  F: [1, 3, 3, 2, 1, 1],
-  G: [3, 2, 0, 0, 0, 3],
-  A: [null, 0, 2, 2, 2, 0],
-  B: [null, 2, 4, 4, 4, 2],
-  Am: [null, 0, 2, 2, 1, 0],
-  Bm: [null, 2, 4, 4, 3, 2],
-  Cm: [null, 3, 5, 5, 4, 3],
-  Dm: [null, null, 0, 2, 3, 1],
-  Em: [0, 2, 2, 0, 0, 0],
-  'F#m': [2, 4, 4, 2, 2, 2],
-  Gm: [3, 5, 5, 3, 3, 3],
-  C7: [null, 3, 2, 3, 1, 0],
-  D7: [null, null, 0, 2, 1, 2],
-  E7: [0, 2, 0, 1, 0, 0],
-  G7: [3, 2, 0, 0, 0, 1],
-  A7: [null, 0, 2, 0, 2, 0],
-  B7: [null, 2, 1, 2, 0, 2],
-  Cmaj7: [null, 3, 2, 0, 0, 0],
-  Fmaj7: [null, null, 3, 2, 1, 0],
-  Gmaj7: [3, 2, 0, 0, 0, 2],
-  Am7: [null, 0, 2, 0, 1, 0],
-  Dm7: [null, null, 0, 2, 1, 1],
-  Em7: [0, 2, 0, 0, 0, 0],
-  Dsus4: [null, null, 0, 2, 3, 3],
-  Asus4: [null, 0, 2, 2, 3, 0],
-  Esus4: [0, 2, 2, 2, 0, 0],
-  Cadd9: [null, 3, 2, 0, 3, 3],
-  E5: [0, 2, 2, null, null, null],
-  A5: [null, 0, 2, 2, null, null],
-  D5: [null, null, 0, 2, 3, null],
-  G5: [3, 5, 5, null, null, null],
-  C5: [null, 3, 5, 5, null, null],
-  F5: [1, 3, 3, null, null, null],
-  B5: [null, 2, 4, 4, null, null],
+/**
+ * Curated multi-voicing guitar chord catalog (low E string 6 -> high e string 1).
+ * The first entry in each list is the default/canonical voicing.
+ */
+const MULTI_VOICINGS: Record<string, ChordVoicingOption[]> = {
+  C: [
+    {
+      id: 'c-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 3, 2, 0, 1, 0],
+      fingers: [null, 3, 2, null, 1, null],
+    },
+    {
+      id: 'c-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 2, 0, 1, 0],
+      fingers: [null, null, 2, null, 1, null],
+    },
+    {
+      id: 'c-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [null, 3, 5, 5, 5, 3],
+      fingers: [null, 1, 2, 3, 4, 1],
+      barre: { fret: 3, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  G: [
+    {
+      id: 'g-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [3, 2, 0, 0, 0, 3],
+      fingers: [2, 1, null, null, null, 3],
+    },
+    {
+      id: 'g-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 0, 0, 0, 3],
+      fingers: [null, null, null, null, null, 3],
+    },
+    {
+      id: 'g-rock',
+      label: '摇滚',
+      difficulty: 'standard',
+      voicing: [3, 2, 0, 0, 3, 3],
+      fingers: [2, 1, null, null, 3, 4],
+    },
+    {
+      id: 'g-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [3, 5, 5, 4, 3, 3],
+      fingers: [1, 3, 4, 2, 1, 1],
+      barre: { fret: 3, fromString: 0, toString: 5, finger: 1 },
+    },
+  ],
+  D: [
+    {
+      id: 'd-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, null, 0, 2, 3, 2],
+      fingers: [null, null, null, 1, 3, 2],
+    },
+    {
+      id: 'd-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 0, 2, 3, null],
+      fingers: [null, null, null, 1, 3, null],
+    },
+    {
+      id: 'd-barre',
+      label: '高把位',
+      difficulty: 'barre',
+      voicing: [null, 5, 7, 7, 7, 5],
+      fingers: [null, 1, 2, 3, 4, 1],
+      barre: { fret: 5, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  A: [
+    {
+      id: 'a-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 0, 2, 2, 2, 0],
+      fingers: [null, null, 1, 2, 3, null],
+    },
+    {
+      id: 'a-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, 0, 2, 2, 2, null],
+      fingers: [null, null, 1, 1, 1, null],
+      barre: { fret: 2, fromString: 2, toString: 4, finger: 1 },
+    },
+    {
+      id: 'a-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [5, 7, 7, 6, 5, 5],
+      fingers: [1, 3, 4, 2, 1, 1],
+      barre: { fret: 5, fromString: 0, toString: 5, finger: 1 },
+    },
+  ],
+  E: [
+    {
+      id: 'e-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [0, 2, 2, 1, 0, 0],
+      fingers: [null, 2, 3, 1, null, null],
+    },
+    {
+      id: 'e-power',
+      label: '强力',
+      difficulty: 'easy',
+      voicing: [0, 2, 2, null, null, null],
+      fingers: [null, 1, 2, null, null, null],
+    },
+    {
+      id: 'e-high',
+      label: '高把位',
+      difficulty: 'barre',
+      voicing: [null, 7, 9, 9, 9, 7],
+      fingers: [null, 1, 2, 3, 4, 1],
+      barre: { fret: 7, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  F: [
+    {
+      id: 'f-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [1, 3, 3, 2, 1, 1],
+      fingers: [1, 3, 4, 2, 1, 1],
+      barre: { fret: 1, fromString: 0, toString: 5, finger: 1 },
+    },
+    {
+      id: 'f-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 3, 2, 1, 1],
+      fingers: [null, null, 3, 2, 1, 1],
+      barre: { fret: 1, fromString: 4, toString: 5, finger: 1 },
+    },
+    {
+      id: 'f-maj7',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [null, null, 3, 2, 1, 0],
+      fingers: [null, null, 3, 2, 1, null],
+    },
+  ],
+  B: [
+    {
+      id: 'b-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [null, 2, 4, 4, 4, 2],
+      fingers: [null, 1, 2, 3, 4, 1],
+      barre: { fret: 2, fromString: 1, toString: 5, finger: 1 },
+    },
+    {
+      id: 'b-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 4, 4, 4, 2],
+      fingers: [null, null, 2, 3, 4, 1],
+    },
+  ],
+  Am: [
+    {
+      id: 'am-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 0, 2, 2, 1, 0],
+      fingers: [null, null, 2, 3, 1, null],
+    },
+    {
+      id: 'am-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [5, 7, 7, 5, 5, 5],
+      fingers: [1, 3, 4, 1, 1, 1],
+      barre: { fret: 5, fromString: 0, toString: 5, finger: 1 },
+    },
+  ],
+  Em: [
+    {
+      id: 'em-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [0, 2, 2, 0, 0, 0],
+      fingers: [null, 2, 3, null, null, null],
+    },
+    {
+      id: 'em-barre',
+      label: '高把位',
+      difficulty: 'barre',
+      voicing: [null, 7, 9, 9, 8, 7],
+      fingers: [null, 1, 3, 4, 2, 1],
+      barre: { fret: 7, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  Dm: [
+    {
+      id: 'dm-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, null, 0, 2, 3, 1],
+      fingers: [null, null, null, 2, 3, 1],
+    },
+    {
+      id: 'dm-barre',
+      label: '高把位',
+      difficulty: 'barre',
+      voicing: [null, 5, 7, 7, 6, 5],
+      fingers: [null, 1, 3, 4, 2, 1],
+      barre: { fret: 5, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  Bm: [
+    {
+      id: 'bm-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [null, 2, 4, 4, 3, 2],
+      fingers: [null, 1, 3, 4, 2, 1],
+      barre: { fret: 2, fromString: 1, toString: 5, finger: 1 },
+    },
+    {
+      id: 'bm-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 4, 4, 3, 2],
+      fingers: [null, null, 3, 4, 2, 1],
+    },
+  ],
+  'F#m': [
+    {
+      id: 'fsm-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [2, 4, 4, 2, 2, 2],
+      fingers: [1, 3, 4, 1, 1, 1],
+      barre: { fret: 2, fromString: 0, toString: 5, finger: 1 },
+    },
+    {
+      id: 'fsm-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 4, 2, 2, 2],
+      fingers: [null, null, 3, 1, 1, 1],
+      barre: { fret: 2, fromString: 3, toString: 5, finger: 1 },
+    },
+  ],
+  Gm: [
+    {
+      id: 'gm-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [3, 5, 5, 3, 3, 3],
+      fingers: [1, 3, 4, 1, 1, 1],
+      barre: { fret: 3, fromString: 0, toString: 5, finger: 1 },
+    },
+    {
+      id: 'gm-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 5, 3, 3, 3],
+      fingers: [null, null, 3, 1, 1, 1],
+      barre: { fret: 3, fromString: 3, toString: 5, finger: 1 },
+    },
+  ],
+  Cm: [
+    {
+      id: 'cm-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [null, 3, 5, 5, 4, 3],
+      fingers: [null, 1, 3, 4, 2, 1],
+      barre: { fret: 3, fromString: 1, toString: 5, finger: 1 },
+    },
+    {
+      id: 'cm-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 5, 5, 4, 3],
+      fingers: [null, null, 3, 4, 2, 1],
+    },
+  ],
+  C7: [
+    {
+      id: 'c7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 3, 2, 3, 1, 0],
+      fingers: [null, 3, 2, 4, 1, null],
+    },
+    {
+      id: 'c7-barre',
+      label: '横按',
+      difficulty: 'barre',
+      voicing: [null, 3, 5, 3, 5, 3],
+      fingers: [null, 1, 3, 1, 4, 1],
+      barre: { fret: 3, fromString: 1, toString: 5, finger: 1 },
+    },
+  ],
+  D7: [
+    {
+      id: 'd7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, null, 0, 2, 1, 2],
+      fingers: [null, null, null, 2, 1, 3],
+    },
+  ],
+  E7: [
+    {
+      id: 'e7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [0, 2, 0, 1, 0, 0],
+      fingers: [null, 2, null, 1, null, null],
+    },
+    {
+      id: 'e7-full',
+      label: '饱满',
+      difficulty: 'standard',
+      voicing: [0, 2, 2, 1, 3, 0],
+      fingers: [null, 2, 3, 1, 4, null],
+    },
+  ],
+  G7: [
+    {
+      id: 'g7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [3, 2, 0, 0, 0, 1],
+      fingers: [3, 2, null, null, null, 1],
+    },
+    {
+      id: 'g7-easy',
+      label: '简化',
+      difficulty: 'easy',
+      voicing: [null, null, 0, 0, 0, 1],
+      fingers: [null, null, null, null, null, 1],
+    },
+  ],
+  A7: [
+    {
+      id: 'a7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [null, 0, 2, 0, 2, 0],
+      fingers: [null, null, 2, null, 3, null],
+    },
+  ],
+  B7: [
+    {
+      id: 'b7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 2, 1, 2, 0, 2],
+      fingers: [null, 2, 1, 3, null, 4],
+    },
+  ],
+  Cmaj7: [
+    {
+      id: 'cmaj7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [null, 3, 2, 0, 0, 0],
+      fingers: [null, 3, 2, null, null, null],
+    },
+  ],
+  Fmaj7: [
+    {
+      id: 'fmaj7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [null, null, 3, 2, 1, 0],
+      fingers: [null, null, 3, 2, 1, null],
+    },
+  ],
+  Gmaj7: [
+    {
+      id: 'gmaj7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [3, 2, 0, 0, 0, 2],
+      fingers: [3, 2, null, null, null, 1],
+    },
+  ],
+  Am7: [
+    {
+      id: 'am7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [null, 0, 2, 0, 1, 0],
+      fingers: [null, null, 2, null, 1, null],
+    },
+  ],
+  Dm7: [
+    {
+      id: 'dm7-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, null, 0, 2, 1, 1],
+      fingers: [null, null, null, 2, 1, 1],
+      barre: { fret: 1, fromString: 4, toString: 5, finger: 1 },
+    },
+  ],
+  Em7: [
+    {
+      id: 'em7-open',
+      label: '开放',
+      difficulty: 'easy',
+      voicing: [0, 2, 0, 0, 0, 0],
+      fingers: [null, 2, null, null, null, null],
+    },
+    {
+      id: 'em7-full',
+      label: '民谣',
+      difficulty: 'standard',
+      voicing: [0, 2, 2, 0, 3, 0],
+      fingers: [null, 1, 2, null, 3, null],
+    },
+  ],
+  Dsus4: [
+    {
+      id: 'dsus4-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, null, 0, 2, 3, 3],
+      fingers: [null, null, null, 1, 3, 4],
+    },
+  ],
+  Asus4: [
+    {
+      id: 'asus4-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 0, 2, 2, 3, 0],
+      fingers: [null, null, 1, 2, 3, null],
+    },
+  ],
+  Esus4: [
+    {
+      id: 'esus4-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [0, 2, 2, 2, 0, 0],
+      fingers: [null, 2, 3, 4, null, null],
+    },
+  ],
+  Cadd9: [
+    {
+      id: 'cadd9-open',
+      label: '开放',
+      difficulty: 'standard',
+      voicing: [null, 3, 2, 0, 3, 3],
+      fingers: [null, 2, 1, null, 3, 4],
+    },
+  ],
+  E5: [
+    {
+      id: 'e5-open',
+      label: '强力',
+      difficulty: 'easy',
+      voicing: [0, 2, 2, null, null, null],
+      fingers: [null, 1, 2, null, null, null],
+    },
+    {
+      id: 'e5-high',
+      label: '7品',
+      difficulty: 'standard',
+      voicing: [null, 7, 9, 9, null, null],
+      fingers: [null, 1, 3, 4, null, null],
+    },
+  ],
+  A5: [
+    {
+      id: 'a5-open',
+      label: '强力',
+      difficulty: 'easy',
+      voicing: [null, 0, 2, 2, null, null],
+      fingers: [null, null, 1, 2, null, null],
+    },
+    {
+      id: 'a5-5fr',
+      label: '5品',
+      difficulty: 'standard',
+      voicing: [5, 7, 7, null, null, null],
+      fingers: [1, 3, 4, null, null, null],
+    },
+  ],
+  D5: [
+    {
+      id: 'd5-open',
+      label: '强力',
+      difficulty: 'easy',
+      voicing: [null, null, 0, 2, 3, null],
+      fingers: [null, null, null, 1, 3, null],
+    },
+    {
+      id: 'd5-5fr',
+      label: '5品',
+      difficulty: 'standard',
+      voicing: [null, 5, 7, 7, null, null],
+      fingers: [null, 1, 3, 4, null, null],
+    },
+  ],
+  G5: [
+    {
+      id: 'g5-std',
+      label: '强力',
+      difficulty: 'standard',
+      voicing: [3, 5, 5, null, null, null],
+      fingers: [1, 3, 4, null, null, null],
+    },
+    {
+      id: 'g5-easy',
+      label: '双音',
+      difficulty: 'easy',
+      voicing: [3, 5, null, null, null, null],
+      fingers: [1, 3, null, null, null, null],
+    },
+  ],
+  C5: [
+    {
+      id: 'c5-std',
+      label: '强力',
+      difficulty: 'standard',
+      voicing: [null, 3, 5, 5, null, null],
+      fingers: [null, 1, 3, 4, null, null],
+    },
+    {
+      id: 'c5-easy',
+      label: '双音',
+      difficulty: 'easy',
+      voicing: [null, 3, 5, null, null, null],
+      fingers: [null, 1, 3, null, null, null],
+    },
+  ],
+  F5: [
+    {
+      id: 'f5-std',
+      label: '强力',
+      difficulty: 'standard',
+      voicing: [1, 3, 3, null, null, null],
+      fingers: [1, 3, 4, null, null, null],
+    },
+    {
+      id: 'f5-easy',
+      label: '双音',
+      difficulty: 'easy',
+      voicing: [1, 3, null, null, null, null],
+      fingers: [1, 3, null, null, null, null],
+    },
+  ],
+  B5: [
+    {
+      id: 'b5-std',
+      label: '强力',
+      difficulty: 'standard',
+      voicing: [null, 2, 4, 4, null, null],
+      fingers: [null, 1, 3, 4, null, null],
+    },
+    {
+      id: 'b5-easy',
+      label: '双音',
+      difficulty: 'easy',
+      voicing: [null, 2, 4, null, null, null],
+      fingers: [null, 1, 3, null, null, null],
+    },
+  ],
 };
 
-function voicingToMidiPitches(
+export function computeVoicingMidiPitches(
   voicing: ReadonlyArray<number | null>,
-  tuning: readonly number[],
-  capo: number,
+  tuning: readonly number[] = STANDARD_TUNING_MIDI,
+  capo = 0,
 ): number[] {
   const pitches: number[] = [];
   for (let i = 0; i < Math.min(voicing.length, tuning.length); i += 1) {
@@ -139,10 +701,10 @@ export function parseChordSymbol(rawName: string): ParsedChordSymbol | null {
   const quality = normalizeQuality(match[3]);
   const intervals = QUALITY_INTERVALS[quality];
   if (!intervals) {
-    // Fallback to major/minor triad if unknown extension (e.g. G13, Am9)
-    const fallbackQuality = match[3].toLowerCase().startsWith('m') && !match[3].toLowerCase().startsWith('maj')
-      ? 'm'
-      : '';
+    const fallbackQuality =
+      match[3].toLowerCase().startsWith('m') && !match[3].toLowerCase().startsWith('maj')
+        ? 'm'
+        : '';
     return {
       normalizedName: cleaned,
       rootPc,
@@ -193,6 +755,47 @@ function buildFallbackVoicing(
   return voicing;
 }
 
+function inferFingersForVoicing(voicing: readonly (number | null)[]): Array<number | null> {
+  const fretted = voicing.filter((f): f is number => f !== null && f > 0);
+  if (fretted.length === 0) return [null, null, null, null, null, null];
+  const minFret = Math.min(...fretted);
+  return voicing.map((f) => {
+    if (f === null || f <= 0) return null;
+    return Math.max(1, Math.min(4, f - minFret + 1));
+  });
+}
+
+export function lookupChordVoicingOptions(
+  rawName: string,
+  tuning: readonly number[] = STANDARD_TUNING_MIDI,
+): ChordVoicingOption[] {
+  const parsed = parseChordSymbol(rawName);
+  if (!parsed) return [];
+
+  const enharmonicName = `${PC_TO_NAME[parsed.rootPc]}${parsed.quality}`;
+  const curated = MULTI_VOICINGS[parsed.normalizedName] ?? MULTI_VOICINGS[enharmonicName];
+  if (curated && curated.length > 0) {
+    return curated.map((opt) => ({
+      ...opt,
+      voicing: [...opt.voicing],
+      fingers: [...opt.fingers],
+      barre: opt.barre ? { ...opt.barre } : undefined,
+    }));
+  }
+
+  const pitchClasses = Array.from(new Set(parsed.intervals.map((iv) => (parsed.rootPc + iv) % 12)));
+  const fallbackVoicing = buildFallbackVoicing(pitchClasses, parsed.rootPc, tuning);
+  return [
+    {
+      id: `${parsed.normalizedName.toLowerCase()}-default`,
+      label: '默认',
+      difficulty: 'standard',
+      voicing: fallbackVoicing,
+      fingers: inferFingersForVoicing(fallbackVoicing),
+    },
+  ];
+}
+
 export function lookupChordDefinition(
   rawName: string,
   tuning: readonly number[] = STANDARD_TUNING_MIDI,
@@ -202,16 +805,15 @@ export function lookupChordDefinition(
   if (!parsed) return null;
 
   const pitchClasses = Array.from(new Set(parsed.intervals.map((iv) => (parsed.rootPc + iv) % 12)));
-  const enharmonicName = `${PC_TO_NAME[parsed.rootPc]}${parsed.quality}`;
-  const curated = CURATED_VOICINGS[parsed.normalizedName] ?? CURATED_VOICINGS[enharmonicName];
-  const voicing = curated ? [...curated] : buildFallbackVoicing(pitchClasses, parsed.rootPc, tuning);
+  const options = lookupChordVoicingOptions(rawName, tuning);
+  const voicing = options[0]?.voicing ?? buildFallbackVoicing(pitchClasses, parsed.rootPc, tuning);
 
   return {
     name: parsed.normalizedName,
     rootPc: parsed.rootPc,
     pitchClasses,
     voicing,
-    midiPitches: voicingToMidiPitches(voicing, tuning, capo),
+    midiPitches: computeVoicingMidiPitches(voicing, tuning, capo),
   };
 }
 
