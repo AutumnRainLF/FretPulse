@@ -4,9 +4,10 @@ import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
 import { loadAudioSettings, saveAudioSettings } from '../storage';
 import { CalibrationPanel } from './CalibrationPanel';
+import { LibraryPage } from './LibraryPage';
 import { TunerPage } from './TunerPage';
 
-type TabId = 'tuner' | 'calibration' | 'overview';
+type TabId = 'tuner' | 'library' | 'calibration' | 'overview';
 
 interface CapabilityCheck {
   id: string;
@@ -40,13 +41,13 @@ const MILESTONES: readonly MilestoneCard[] = [
   {
     id: 'M2',
     title: '多格式乐谱导入与 BPM 编译',
-    status: 'next',
+    status: 'done',
     summary: '支持 Guitar Pro (.gp*)、MusicXML/MXL、MIDI 与 ASCII Tab / ChordPro。',
   },
   {
     id: 'M3',
     title: '6 弦滚动轨道与单音判定',
-    status: 'planned',
+    status: 'next',
     summary: 'AudioContext 主时钟、拨弦起音检测、0.5x–1.5x 变速、A-B 循环与 Wait Mode。',
   },
   {
@@ -202,7 +203,7 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
-          <span className="badge badge-ready">M1 Ready</span>
+          <span className="badge badge-ready">M2 Ready</span>
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub 仓库
           </a>
@@ -218,6 +219,15 @@ export function App() {
           onClick={() => setActiveTab('tuner')}
         >
           调音器 (Tuner)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'library'}
+          className={`tab-btn ${activeTab === 'library' ? 'active' : ''}`}
+          onClick={() => setActiveTab('library')}
+        >
+          曲库与导入 (Library)
         </button>
         <button
           type="button"
@@ -258,6 +268,8 @@ export function App() {
             errorMsg={micError}
           />
         )}
+
+        {activeTab === 'library' && <LibraryPage />}
 
         {activeTab === 'calibration' && (
           <CalibrationPanel
@@ -316,7 +328,7 @@ export function App() {
             <section className="panel">
               <div className="panel-header">
                 <h2>里程碑进度（M0 – M5）</h2>
-                <span className="pill-summary">M1 已完成</span>
+                <span className="pill-summary">M2 已完成</span>
               </div>
               <div className="milestone-grid">
                 {MILESTONES.map((m) => (
