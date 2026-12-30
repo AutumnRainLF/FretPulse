@@ -1,6 +1,12 @@
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MicCaptureController, type CaptureMode, type RawAudioFrame } from '../audio';
 import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
+import { loadAudioSettings, saveAudioSettings } from '../storage';
+import { CalibrationPanel } from './CalibrationPanel';
+import { TunerPage } from './TunerPage';
+
+type TabId = 'tuner' | 'calibration' | 'overview';
 
 interface CapabilityCheck {
   id: string;
@@ -12,7 +18,7 @@ interface CapabilityCheck {
 interface MilestoneCard {
   id: string;
   title: string;
-  status: 'ready' | 'next' | 'planned';
+  status: 'done' | 'next' | 'planned';
   summary: string;
 }
 
@@ -20,15 +26,21 @@ const REPO_URL = 'https://github.com/AutumnRainLF/guitar-rhythm';
 
 const MILESTONES: readonly MilestoneCard[] = [
   {
+    id: 'M0',
+    title: '项目脚手架与文档规范',
+    status: 'done',
+    summary: '完成 Vite + React + TS + Vitest + Capacitor 配置、Chart IR 与 TempoMap。',
+  },
+  {
     id: 'M1',
     title: '麦克风采集、调音器与延迟校准',
-    status: 'next',
-    summary: 'AudioWorklet 环形缓冲、MPM 基频检测、6 弦标准调音器与延迟校准向导。',
+    status: 'done',
+    summary: 'AudioWorklet 环形缓冲、MPM 基频检测、6 弦标准调音器与 8 拍延迟校准向导。',
   },
   {
     id: 'M2',
     title: '多格式乐谱导入与 BPM 编译',
-    status: 'planned',
+    status: 'next',
     summary: '支持 Guitar Pro (.gp*)、MusicXML/MXL、MIDI 与 ASCII Tab / ChordPro。',
   },
   {
@@ -55,7 +67,8 @@ function detectCapabilities(): CapabilityCheck[] {
   const hasWindow = typeof window !== 'undefined';
   const hasAudioContext =
     hasWindow &&
-    ('AudioContext' in window || 'webkitAudioContext' in (window as unknown as Record<string, unknown>));
+    ('AudioContext' in window ||
+      'webkitAudioContext' in (window as unknown as Record<string, unknown>));
   const hasAudioWorklet = hasWindow && 'AudioWorkletNode' in window;
   const hasGetUserMedia =
     typeof navigator !== 'undefined' &&
@@ -109,6 +122,67 @@ function detectCapabilities(): CapabilityCheck[] {
 }
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('tuner');
+  const [settings, setSettings] = useState(() => loadAudioSettings());
+  const [isMicRunning, setIsMicRunning] = useState(false);
+  const [captureMode, setCaptureMode] = useState<CaptureMode | null>(null);
+  const [sampleRate, setSampleRate] = useState(48000);
+  const [micError, setMicError] = useState<string | null>(null);
+
+  const micRef = useRef<MicCaptureController | null>(null);
+  if (!micRef.current) {
+    micRef.current = new MicCaptureController();
+  }
+  const frameListenersRef = useRef(new Set<(frame: RawAudioFrame) => void>());
+
+  const subscribeFrames = useCallback((listener: (frame: RawAudioFrame) => void) => {
+    frameListenersRef.current.add(listener);
+    return () => {
+      frameListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const handleStartMic = useCallback(async (deviceId?: string | null) => {
+    setMicError(null);
+    try {
+      const res = await micRef.current!.start({
+        deviceId: deviceId ?? null,
+        frameSize: 2048,
+        hopSize: 512,
+        onFrame: (frame) => {
+          for (const listener of frameListenersRef.current) {
+            listener(frame);
+          }
+        },
+        onError: (err) => setMicError(err.message),
+      });
+      setCaptureMode(res.mode);
+      setSampleRate(res.sampleRate);
+      setIsMicRunning(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setMicError(`麦克风启动失败：${msg}`);
+      setIsMicRunning(false);
+    }
+  }, []);
+
+  const handleStopMic = useCallback(async () => {
+    await micRef.current!.stop();
+    setIsMicRunning(false);
+    setCaptureMode(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      void micRef.current?.stop();
+    };
+  }, []);
+
+  const updateSettings = useCallback((partial: Partial<typeof settings>) => {
+    const next = saveAudioSettings(partial);
+    setSettings(next);
+  }, []);
+
   const capabilities = useMemo(() => detectCapabilities(), []);
   const passedCount = capabilities.filter((c) => c.ok).length;
 
@@ -127,70 +201,140 @@ export function App() {
           </div>
         </div>
         <div className="top-actions">
-          <span className="badge badge-ready">M0 Ready</span>
+          <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
+          <span className="badge badge-ready">M1 Ready</span>
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub 仓库
           </a>
         </div>
       </header>
 
-      <main className="main-grid">
-        <section className="panel">
-          <div className="panel-header">
-            <h2>浏览器实时音频能力自检</h2>
-            <span className="pill-summary">
-              {passedCount} / {capabilities.length} 项通过
-            </span>
-          </div>
-          <div className="capability-grid">
-            {capabilities.map((cap) => (
-              <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
-                <div className="cap-row">
-                  <span className="cap-name">{cap.label}</span>
-                  <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
-                    {cap.ok ? 'OK' : 'WARN'}
-                  </span>
-                </div>
-                <p className="cap-detail">{cap.detail}</p>
-              </div>
-            ))}
-          </div>
-        </section>
+      <nav className="tab-bar" role="tablist" aria-label="功能导航">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tuner'}
+          className={`tab-btn ${activeTab === 'tuner' ? 'active' : ''}`}
+          onClick={() => setActiveTab('tuner')}
+        >
+          调音器 (Tuner)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'calibration'}
+          className={`tab-btn ${activeTab === 'calibration' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calibration')}
+        >
+          延迟校准 (Calibration)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          系统概览 (Overview)
+        </button>
+      </nav>
 
-        <section className="panel">
-          <div className="panel-header">
-            <h2>标准调弦参考（EADGBE）</h2>
-            <span className="pill-summary">A4 = 440 Hz</span>
-          </div>
-          <div className="tuning-strip">
-            {STANDARD_STRING_SPECS.map((s) => (
-              <div key={s.stringNumber} className="string-chip">
-                <span className="string-idx">{s.label}</span>
-                <span className="string-note">{s.noteName}</span>
-                <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
-              </div>
-            ))}
-          </div>
-        </section>
+      <main className="main-content">
+        {activeTab === 'tuner' && (
+          <TunerPage
+            mic={micRef.current}
+            isMicRunning={isMicRunning}
+            captureMode={captureMode}
+            sampleRate={sampleRate}
+            selectedDeviceId={settings.preferredDeviceId}
+            a4Hz={settings.a4Hz}
+            noiseGateRms={settings.noiseGateRms}
+            onStartMic={handleStartMic}
+            onStopMic={handleStopMic}
+            onChangeDevice={(preferredDeviceId) => updateSettings({ preferredDeviceId })}
+            onChangeA4={(a4Hz) => updateSettings({ a4Hz })}
+            onChangeNoiseGate={(noiseGateRms) => updateSettings({ noiseGateRms })}
+            subscribeFrames={subscribeFrames}
+            errorMsg={micError}
+          />
+        )}
 
-        <section className="panel">
-          <div className="panel-header">
-            <h2>后续里程碑路线（M1 – M5）</h2>
-            <span className="pill-summary">M0 骨架已就绪</span>
+        {activeTab === 'calibration' && (
+          <CalibrationPanel
+            mic={micRef.current}
+            isMicRunning={isMicRunning}
+            savedOffsetMs={settings.calibratedOffsetMs}
+            noiseGateRms={settings.noiseGateRms}
+            selectedDeviceId={settings.preferredDeviceId}
+            onStartMic={handleStartMic}
+            onSaveOffsetMs={(calibratedOffsetMs) => updateSettings({ calibratedOffsetMs })}
+            subscribeFrames={subscribeFrames}
+            errorMsg={micError}
+          />
+        )}
+
+        {activeTab === 'overview' && (
+          <div className="page-stack">
+            <section className="panel">
+              <div className="panel-header">
+                <h2>浏览器实时音频能力自检</h2>
+                <span className="pill-summary">
+                  {passedCount} / {capabilities.length} 项通过
+                </span>
+              </div>
+              <div className="capability-grid">
+                {capabilities.map((cap) => (
+                  <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
+                    <div className="cap-row">
+                      <span className="cap-name">{cap.label}</span>
+                      <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
+                        {cap.ok ? 'OK' : 'WARN'}
+                      </span>
+                    </div>
+                    <p className="cap-detail">{cap.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <h2>标准调弦参考（EADGBE）</h2>
+                <span className="pill-summary">A4 = {settings.a4Hz} Hz</span>
+              </div>
+              <div className="tuning-strip">
+                {STANDARD_STRING_SPECS.map((s) => (
+                  <div key={s.stringNumber} className="string-chip">
+                    <span className="string-idx">{s.label}</span>
+                    <span className="string-note">{s.noteName}</span>
+                    <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <h2>里程碑进度（M0 – M5）</h2>
+                <span className="pill-summary">M1 已完成</span>
+              </div>
+              <div className="milestone-grid">
+                {MILESTONES.map((m) => (
+                  <article key={m.id} className={`milestone-card status-${m.status}`}>
+                    <div className="milestone-head">
+                      <span className="milestone-id">{m.id}</span>
+                      <span className="milestone-tag">
+                        {m.status === 'done' ? '已完成' : m.status === 'next' ? '下一步' : '规划中'}
+                      </span>
+                    </div>
+                    <h3>{m.title}</h3>
+                    <p>{m.summary}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
           </div>
-          <div className="milestone-grid">
-            {MILESTONES.map((m) => (
-              <article key={m.id} className={`milestone-card status-${m.status}`}>
-                <div className="milestone-head">
-                  <span className="milestone-id">{m.id}</span>
-                  <span className="milestone-tag">{m.status === 'next' ? '下一步' : '规划中'}</span>
-                </div>
-                <h3>{m.title}</h3>
-                <p>{m.summary}</p>
-              </article>
-            ))}
-          </div>
-        </section>
+        )}
       </main>
     </div>
   );
