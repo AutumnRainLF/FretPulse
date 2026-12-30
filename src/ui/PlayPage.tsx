@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioClock,
+  BackingTrackScheduler,
   ScreenWakeLockController,
+  playJudgeFeedbackSfx,
+  realGuitarPlayer,
+  type GuitarToneId,
   type MicCaptureController,
   type RawAudioFrame,
 } from '../audio';
@@ -29,10 +33,17 @@ import {
 } from '../game';
 import {
   DEFAULT_HIGHWAY_CONFIG,
+  Highway3DRenderer,
   renderHighway,
   type HighwayViewMode,
   type HitEffect,
 } from '../render';
+import {
+  savePracticeRecord,
+  type GraphicsQuality,
+  type RenderEngineMode,
+  type ThemeId,
+} from '../storage';
 import { ChordDiagramCard } from './ChordDiagramCard';
 import { ResultPage } from './ResultPage';
 
@@ -44,16 +55,39 @@ export interface PlayPageProps {
   noiseGateRms: number;
   a4Hz: number;
   selectedDeviceId: string | null;
+  guitarTone: GuitarToneId;
+  backingEnabled: boolean;
+  backingVolume: number;
+  metronomeVolume: number;
+  sfxVolume: number;
+  renderEngine: RenderEngineMode;
+  graphicsQuality: GraphicsQuality;
+  theme: ThemeId;
   onStartMic: (deviceId?: string | null) => Promise<void>;
   subscribeFrames: (listener: (frame: RawAudioFrame) => void) => () => void;
   onBackToLibrary: () => void;
   onGoToCalibration: () => void;
   onChartLoaded: (chart: ChartDocument) => void;
+  onChangeBackingEnabled: (enabled: boolean) => void;
+  onChangeBackingVolume: (vol: number) => void;
+  onChangeMetronomeVolume: (vol: number) => void;
+  onChangeSfxVolume: (vol: number) => void;
+  onChangeRenderEngine: (engine: RenderEngineMode) => void;
+  onChangeQuality: (quality: GraphicsQuality) => void;
+  onRecordSaved: (chartTitle: string, score: number) => Promise<boolean>;
   errorMsg: string | null;
 }
 
 type SessionMode = 'idle' | 'playing' | 'paused' | 'result';
 type PracticeFilter = 'all' | 'single' | 'chord';
+
+function computeRank(accuracyPct: number): 'S' | 'A' | 'B' | 'C' | 'D' {
+  if (accuracyPct >= 95) return 'S';
+  if (accuracyPct >= 88) return 'A';
+  if (accuracyPct >= 78) return 'B';
+  if (accuracyPct >= 65) return 'C';
+  return 'D';
+}
 
 export function PlayPage({
   chart,
@@ -63,11 +97,26 @@ export function PlayPage({
   noiseGateRms,
   a4Hz,
   selectedDeviceId,
+  guitarTone,
+  backingEnabled,
+  backingVolume,
+  metronomeVolume,
+  sfxVolume,
+  renderEngine,
+  graphicsQuality,
+  theme,
   onStartMic,
   subscribeFrames,
   onBackToLibrary,
   onGoToCalibration,
   onChartLoaded,
+  onChangeBackingEnabled,
+  onChangeBackingVolume,
+  onChangeMetronomeVolume,
+  onChangeSfxVolume,
+  onChangeRenderEngine,
+  onChangeQuality,
+  onRecordSaved,
   errorMsg,
 }: PlayPageProps) {
   const [selectedTrackIdx, setSelectedTrackIdx] = useState(0);
@@ -76,22 +125,29 @@ export function PlayPage({
   const [speed, setSpeed] = useState(1.0);
   const [waitMode, setWaitMode] = useState(false);
   const [metronomeOn, setMetronomeOn] = useState(true);
-  const [viewMode, setViewMode] = useState<HighwayViewMode>('horizontal');
+  const [viewMode, setViewMode] = useState<HighwayViewMode>('vertical');
   const [judgePreset, setJudgePreset] = useState<JudgePreset>('standard');
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [loopStartMeasure, setLoopStartMeasure] = useState(0);
   const [loopEndMeasure, setLoopEndMeasure] = useState(0);
   const [keyboardSim, setKeyboardSim] = useState(false);
+  const [showMixer, setShowMixer] = useState(false);
   const [liveNoteLabel, setLiveNoteLabel] = useState<string>('--');
   const [liveChord, setLiveChord] = useState<ChordEstimate | null>(null);
   const [liveChroma, setLiveChroma] = useState<Float32Array>(() => new Float32Array(12));
   const [stats, setStats] = useState<GameStatsSnapshot | null>(null);
+  const [isNewBest, setIsNewBest] = useState(false);
+  const [webglError, setWebglError] = useState(false);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
+  const renderer3dRef = useRef<Highway3DRenderer | null>(null);
+
   const clockRef = useRef(new AudioClock(calibratedOffsetMs));
   const simCtxRef = useRef<AudioContext | null>(null);
   const engineRef = useRef<RhythmJudgeEngine | null>(null);
   const metronomeRef = useRef(new MetronomeScheduler());
+  const backingRef = useRef(new BackingTrackScheduler());
   const pitchDetectorRef = useRef<GuitarPitchDetector | null>(null);
   const onsetDetectorRef = useRef<PluckOnsetDetector | null>(null);
   const chordDetectorRef = useRef<GuitarChordDetector | null>(null);
@@ -99,6 +155,13 @@ export function PlayPage({
   const wakeLockRef = useRef<ScreenWakeLockController | null>(null);
   const hitEffectsRef = useRef<HitEffect[]>([]);
   const lastLiveUiRef = useRef(0);
+  const recordSavedForRunRef = useRef(false);
+  const playStartWallRef = useRef(0);
+  const sfxVolRef = useRef(sfxVolume);
+  const metroVolRef = useRef(metronomeVolume);
+  sfxVolRef.current = sfxVolume;
+  metroVolRef.current = metronomeVolume;
+
   const livePitchRef = useRef<{ string: GuitarStringNumber | null; noteName: string | null }>({
     string: null,
     noteName: null,
@@ -110,6 +173,7 @@ export function PlayPage({
   });
 
   const activeTrack = chart?.tracks[selectedTrackIdx] ?? chart?.tracks[0] ?? null;
+  const effectiveEngine: RenderEngineMode = renderEngine === '3d' && !webglError ? '3d' : '2d';
 
   const filteredNotes = useMemo(() => {
     if (!activeTrack) return [];
@@ -152,7 +216,7 @@ export function PlayPage({
     [measures, loopStartMeasure, loopEndMeasure, loopEnabled],
   );
 
-  // Auto-load demo ASCII riff if no chart has been selected yet.
+  // Auto-load demo ASCII riff if none selected yet.
   useEffect(() => {
     if (chart) return;
     const preset = DEMO_CHART_PRESETS[0];
@@ -170,6 +234,7 @@ export function PlayPage({
     setLoopEndMeasure(Math.max(0, totalMeasures - 1));
     setSessionMode('idle');
     setStats(null);
+    setIsNewBest(false);
   }, [chart?.id]);
 
   useEffect(() => {
@@ -186,6 +251,10 @@ export function PlayPage({
       buildBeatGrid(chart.ppq, chart.tempoMap, chart.timeSignatures, maxSongMs),
     );
     metronomeRef.current.setEnabled(metronomeOn);
+    backingRef.current.setNotes(filteredNotes);
+    backingRef.current.setEnabled(backingEnabled);
+    backingRef.current.setTone(guitarTone);
+    backingRef.current.setVolume(backingVolume);
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
     setStats(engineRef.current.getSnapshot());
@@ -209,6 +278,12 @@ export function PlayPage({
   useEffect(() => {
     metronomeRef.current.setEnabled(metronomeOn);
   }, [metronomeOn]);
+
+  useEffect(() => {
+    backingRef.current.setEnabled(backingEnabled);
+    backingRef.current.setTone(guitarTone);
+    backingRef.current.setVolume(backingVolume);
+  }, [backingEnabled, guitarTone, backingVolume]);
 
   useEffect(() => {
     if (!pitchDetectorRef.current) {
@@ -242,6 +317,37 @@ export function PlayPage({
     }
   }, [a4Hz, noiseGateRms]);
 
+  // Mount / dispose Three.js 3D renderer cleanly when switching 3D/2D or exiting result screen.
+  useEffect(() => {
+    if (effectiveEngine !== '3d' || sessionMode === 'result') {
+      renderer3dRef.current?.dispose();
+      renderer3dRef.current = null;
+      return;
+    }
+    const canvas = canvas3dRef.current;
+    if (!canvas) return;
+    try {
+      const r = new Highway3DRenderer(canvas, graphicsQuality, theme);
+      r.resize(canvas.clientWidth || 720, canvas.clientHeight || 400);
+      renderer3dRef.current = r;
+    } catch (err) {
+      console.warn('WebGL 3D init failed, falling back to 2D canvas:', err);
+      setWebglError(true);
+    }
+    return () => {
+      renderer3dRef.current?.dispose();
+      renderer3dRef.current = null;
+    };
+  }, [effectiveEngine, sessionMode]);
+
+  useEffect(() => {
+    renderer3dRef.current?.setQuality(graphicsQuality);
+  }, [graphicsQuality]);
+
+  useEffect(() => {
+    renderer3dRef.current?.setTheme(theme);
+  }, [theme]);
+
   const getActiveAudioCtx = useCallback((): AudioContext => {
     const micCtx = mic.getAudioContext();
     if (micCtx && micCtx.state !== 'closed') return micCtx;
@@ -254,10 +360,40 @@ export function PlayPage({
     return simCtxRef.current;
   }, [mic]);
 
+  const finalizeAndSaveRecord = useCallback(
+    async (snap: GameStatsSnapshot) => {
+      if (!chart || !activeTrack || recordSavedForRunRef.current || snap.completedCount === 0) {
+        return;
+      }
+      recordSavedForRunRef.current = true;
+      const durationSec = Math.max(
+        1,
+        Math.round((performance.now() - playStartWallRef.current) / 1000),
+      );
+      const isBest = await onRecordSaved(chart.meta.title, snap.score);
+      setIsNewBest(isBest);
+      await savePracticeRecord({
+        id: `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        chartId: chart.id,
+        chartTitle: chart.meta.title,
+        trackName: activeTrack.name,
+        score: snap.score,
+        accuracyPct: snap.accuracyPct,
+        maxCombo: snap.maxCombo,
+        speed,
+        rank: computeRank(snap.accuracyPct),
+        durationSec,
+        playedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    },
+    [chart, activeTrack, speed, onRecordSaved],
+  );
+
   const handleJudgeEvents = useCallback(
     (events: ReturnType<RhythmJudgeEngine['processFrame']>['events']) => {
       if (events.length === 0) return;
       const nowMs = performance.now();
+      const ctx = mic.getAudioContext() ?? simCtxRef.current;
       for (const ev of events) {
         hitEffectsRef.current.push({
           string: ev.string,
@@ -266,15 +402,19 @@ export function PlayPage({
           deltaMs: ev.deltaMs,
           createdAtMs: nowMs,
         });
+        renderer3dRef.current?.triggerHit(ev.string, ev.grade);
+        if (ctx && ctx.state === 'running') {
+          playJudgeFeedbackSfx(ctx, ev.grade, sfxVolRef.current);
+        }
       }
       if (hitEffectsRef.current.length > 24) {
         hitEffectsRef.current = hitEffectsRef.current.slice(-24);
       }
     },
-    [],
+    [mic],
   );
 
-  // Process incoming real mic frames (Pitch + Onset + 4096-FFT Chroma Chord)
+  // Process incoming real mic frames
   useEffect(() => {
     const unsubscribe = subscribeFrames((frame) => {
       const gate = gateRef.current!;
@@ -349,7 +489,7 @@ export function PlayPage({
     return unsubscribe;
   }, [subscribeFrames, sessionMode, keyboardSim, speed, mic, handleJudgeEvents]);
 
-  // Keyboard simulation mode (keys 1-6 or Space simulate matching note or chord)
+  // Keyboard simulation mode
   useEffect(() => {
     if (!keyboardSim || sessionMode !== 'playing') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -420,87 +560,78 @@ export function PlayPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [keyboardSim, sessionMode, getActiveAudioCtx, speed, waitMode, handleJudgeEvents]);
 
-  // 60 FPS Canvas & clock loop
+  // 60 FPS animation loop (drives either 3D Three.js WebGL or 2D Canvas)
   useEffect(() => {
     let rafId = 0;
     let lastHudUpdate = 0;
 
     const tick = () => {
-      const canvas = canvasRef.current;
       const engine = engineRef.current;
+      if (engine && sessionMode !== 'result') {
+        const audioCtx = mic.getAudioContext() ?? simCtxRef.current;
+        const nowAudioSec = audioCtx?.currentTime ?? 0;
 
-      if (canvas && engine) {
-        const ctx2d = canvas.getContext('2d');
-        if (ctx2d) {
-          const dpr = window.devicePixelRatio || 1;
-          const cssW = canvas.clientWidth || 800;
-          const cssH = canvas.clientHeight || 340;
-          if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-            canvas.width = Math.round(cssW * dpr);
-            canvas.height = Math.round(cssH * dpr);
-          }
-          ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        let songTimeMs =
+          frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
+            ? frozenRef.current.frozenMs
+            : clockRef.current.getRawSongTimeMs(nowAudioSec);
 
-          const audioCtx = mic.getAudioContext() ?? simCtxRef.current;
-          const nowAudioSec = audioCtx?.currentTime ?? 0;
+        if (sessionMode === 'playing' && audioCtx) {
+          if (!frozenRef.current.isFrozen) {
+            metronomeRef.current.update(audioCtx, songTimeMs, speed, 150, metroVolRef.current);
+            backingRef.current.update(audioCtx, songTimeMs, speed, 180);
 
-          let songTimeMs =
-            frozenRef.current.isFrozen && frozenRef.current.frozenMs !== null
-              ? frozenRef.current.frozenMs
-              : clockRef.current.getRawSongTimeMs(nowAudioSec);
-
-          if (sessionMode === 'playing' && audioCtx) {
-            if (!frozenRef.current.isFrozen) {
-              metronomeRef.current.update(audioCtx, songTimeMs, speed, 150);
-
-              const idleFrame: DspFrame = {
-                audioTimeSec: nowAudioSec,
-                rms: 0,
-                isSilent: true,
-                pitch: null,
-                onset: null,
-                chord: null,
-              };
-              const idleRes = engine.processFrame(
-                idleFrame,
-                clockRef.current.getJudgeTimeMs(nowAudioSec),
-                speed,
-              );
-              handleJudgeEvents(idleRes.events);
-              if (idleRes.shouldFreezeClock && !frozenRef.current.isFrozen) {
-                clockRef.current.pause(nowAudioSec);
-                frozenRef.current = {
-                  isFrozen: true,
-                  frozenMs: idleRes.frozenAtSongMs,
-                  activeId: idleRes.activeTargetNoteId,
-                };
-              } else {
-                frozenRef.current.activeId = idleRes.activeTargetNoteId;
-              }
-            }
-
-            if (loopBounds.enabled && songTimeMs >= loopBounds.endMs) {
-              engine.resetRange(loopBounds.startMs, loopBounds.endMs);
-              clockRef.current.start(nowAudioSec, loopBounds.startMs);
-              metronomeRef.current.resetToSongMs(loopBounds.startMs);
-              frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
-              songTimeMs = loopBounds.startMs;
-            } else if (!loopBounds.enabled && songTimeMs >= maxSongMs) {
+            const idleFrame: DspFrame = {
+              audioTimeSec: nowAudioSec,
+              rms: 0,
+              isSilent: true,
+              pitch: null,
+              onset: null,
+              chord: null,
+            };
+            const idleRes = engine.processFrame(
+              idleFrame,
+              clockRef.current.getJudgeTimeMs(nowAudioSec),
+              speed,
+            );
+            handleJudgeEvents(idleRes.events);
+            if (idleRes.shouldFreezeClock && !frozenRef.current.isFrozen) {
               clockRef.current.pause(nowAudioSec);
-              setStats(engine.getSnapshot());
-              setSessionMode('result');
+              frozenRef.current = {
+                isFrozen: true,
+                frozenMs: idleRes.frozenAtSongMs,
+                activeId: idleRes.activeTargetNoteId,
+              };
+            } else {
+              frozenRef.current.activeId = idleRes.activeTargetNoteId;
             }
           }
 
-          const nowMs = performance.now();
-          hitEffectsRef.current = hitEffectsRef.current.filter((fx) => nowMs - fx.createdAtMs <= 550);
+          if (loopBounds.enabled && songTimeMs >= loopBounds.endMs) {
+            engine.resetRange(loopBounds.startMs, loopBounds.endMs);
+            clockRef.current.start(nowAudioSec, loopBounds.startMs);
+            metronomeRef.current.resetToSongMs(loopBounds.startMs);
+            backingRef.current.resetToSongMs(loopBounds.startMs);
+            frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
+            songTimeMs = loopBounds.startMs;
+          } else if (!loopBounds.enabled && songTimeMs >= maxSongMs) {
+            clockRef.current.pause(nowAudioSec);
+            const finalSnap = engine.getSnapshot();
+            setStats(finalSnap);
+            void finalizeAndSaveRecord(finalSnap);
+            setSessionMode('result');
+          }
+        }
 
-          const snap = engine.getSnapshot();
-          renderHighway({
-            ctx: ctx2d,
-            width: cssW,
-            height: cssH,
-            viewMode,
+        const nowMs = performance.now();
+        hitEffectsRef.current = hitEffectsRef.current.filter((fx) => nowMs - fx.createdAtMs <= 550);
+        const snap = engine.getSnapshot();
+
+        if (effectiveEngine === '3d' && renderer3dRef.current && canvas3dRef.current) {
+          const cssW = canvas3dRef.current.clientWidth || 720;
+          const cssH = canvas3dRef.current.clientHeight || 400;
+          renderer3dRef.current.resize(cssW, cssH);
+          renderer3dRef.current.render({
             songTimeMs,
             speed,
             lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
@@ -508,17 +639,46 @@ export function PlayPage({
             measures,
             loopBounds,
             livePitchString: livePitchRef.current.string,
-            livePitchNoteName: livePitchRef.current.noteName,
             activeTargetNoteId: frozenRef.current.activeId,
             isFrozen: frozenRef.current.isFrozen,
-            hitEffects: hitEffectsRef.current,
             nowMs,
           });
-
-          if (nowMs - lastHudUpdate >= 80) {
-            lastHudUpdate = nowMs;
-            setStats(snap);
+        } else if (canvas2dRef.current) {
+          const canvas = canvas2dRef.current;
+          const ctx2d = canvas.getContext('2d');
+          if (ctx2d) {
+            const dpr = window.devicePixelRatio || 1;
+            const cssW = canvas.clientWidth || 800;
+            const cssH = canvas.clientHeight || 340;
+            if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+              canvas.width = Math.round(cssW * dpr);
+              canvas.height = Math.round(cssH * dpr);
+            }
+            ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+            renderHighway({
+              ctx: ctx2d,
+              width: cssW,
+              height: cssH,
+              viewMode,
+              songTimeMs,
+              speed,
+              lookaheadMs: DEFAULT_HIGHWAY_CONFIG.lookaheadMs,
+              noteStates: snap.noteStates,
+              measures,
+              loopBounds,
+              livePitchString: livePitchRef.current.string,
+              livePitchNoteName: livePitchRef.current.noteName,
+              activeTargetNoteId: frozenRef.current.activeId,
+              isFrozen: frozenRef.current.isFrozen,
+              hitEffects: hitEffectsRef.current,
+              nowMs,
+            });
           }
+        }
+
+        if (nowMs - lastHudUpdate >= 80) {
+          lastHudUpdate = nowMs;
+          setStats(snap);
         }
       }
 
@@ -527,7 +687,18 @@ export function PlayPage({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [mic, sessionMode, speed, viewMode, measures, loopBounds, maxSongMs, handleJudgeEvents]);
+  }, [
+    mic,
+    sessionMode,
+    speed,
+    viewMode,
+    measures,
+    loopBounds,
+    maxSongMs,
+    effectiveEngine,
+    handleJudgeEvents,
+    finalizeAndSaveRecord,
+  ]);
 
   useEffect(() => {
     if (!wakeLockRef.current) {
@@ -558,6 +729,9 @@ export function PlayPage({
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    if (backingEnabled) {
+      void realGuitarPlayer.ensureLoaded(ctx);
+    }
 
     const startMs = loopBounds.enabled ? loopBounds.startMs : 0;
     engineRef.current.resetAll();
@@ -568,11 +742,15 @@ export function PlayPage({
     clockRef.current.setOffsetMs(calibratedOffsetMs);
     clockRef.current.start(ctx.currentTime, startMs);
     metronomeRef.current.resetToSongMs(startMs);
+    backingRef.current.resetToSongMs(startMs);
     pitchDetectorRef.current?.reset();
     onsetDetectorRef.current?.reset();
     chordDetectorRef.current?.reset();
     hitEffectsRef.current = [];
     frozenRef.current = { isFrozen: false, frozenMs: null, activeId: null };
+    recordSavedForRunRef.current = false;
+    setIsNewBest(false);
+    playStartWallRef.current = performance.now();
     setSessionMode('playing');
   };
 
@@ -583,7 +761,9 @@ export function PlayPage({
       setSessionMode('paused');
     } else if (sessionMode === 'paused') {
       clockRef.current.resume(ctx.currentTime);
-      metronomeRef.current.resetToSongMs(clockRef.current.getRawSongTimeMs(ctx.currentTime));
+      const curMs = clockRef.current.getRawSongTimeMs(ctx.currentTime);
+      metronomeRef.current.resetToSongMs(curMs);
+      backingRef.current.resetToSongMs(curMs);
       setSessionMode('playing');
     }
   };
@@ -598,12 +778,13 @@ export function PlayPage({
     const ctx = getActiveAudioCtx();
     clockRef.current.pause(ctx.currentTime);
     if (engineRef.current) {
-      setStats(engineRef.current.getSnapshot());
+      const finalSnap = engineRef.current.getSnapshot();
+      setStats(finalSnap);
+      void finalizeAndSaveRecord(finalSnap);
     }
     setSessionMode('result');
   };
 
-  // Upcoming chords for ChordDiagramCard
   const upcomingChords = useMemo(() => {
     const states = stats?.noteStates ?? [];
     const list: ChordChartNote[] = [];
@@ -623,6 +804,7 @@ export function PlayPage({
         trackName={activeTrack.name}
         speed={speed}
         stats={stats}
+        isNewBest={isNewBest}
         onRetry={() => void startPlay()}
         onBackToLibrary={onBackToLibrary}
         onGoToCalibration={onGoToCalibration}
@@ -632,16 +814,11 @@ export function PlayPage({
 
   return (
     <div className="page-stack">
-      <section className="panel play-hud">
-        <div className="play-hud-top">
-          <div>
-            <h2 className="chart-title">
-              {chart?.meta.title ?? '加载示例谱中…'}
-              {activeTrack && <span className="format-badge">{activeTrack.mode.toUpperCase()}</span>}
-            </h2>
-            <p className="chart-artist">
-              延迟补偿 {Math.round(calibratedOffsetMs)} ms · {liveNoteLabel}
-            </p>
+      <section className="panel highway-panel">
+        <div className="highway-overlay-hud">
+          <div className="hud-overlay-left">
+            <strong>{chart?.meta.title ?? '加载示例谱中…'}</strong>
+            <span className="hud-live-sub">{liveNoteLabel}</span>
           </div>
           <div className="hud-scores">
             <div className="hud-stat">
@@ -659,7 +836,13 @@ export function PlayPage({
           </div>
         </div>
 
-        <div className="play-toolbar">
+        {effectiveEngine === '3d' ? (
+          <canvas ref={canvas3dRef} className="highway-canvas highway-canvas-3d" />
+        ) : (
+          <canvas ref={canvas2dRef} className="highway-canvas" />
+        )}
+
+        <div className="highway-transport-bar">
           {sessionMode === 'idle' ? (
             <button type="button" className="btn-primary" onClick={() => void startPlay()}>
               开始演奏 ▶
@@ -678,61 +861,136 @@ export function PlayPage({
             </>
           )}
 
-          {chart && chart.tracks.length > 1 && (
-            <label className="control-field">
-              <span>音轨</span>
-              <select
-                value={selectedTrackIdx}
-                onChange={(e) => setSelectedTrackIdx(Number(e.target.value))}
-              >
-                {chart.tracks.map((t, i) => (
-                  <option key={t.id} value={i}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <button
+            type="button"
+            className={`chip-toggle ${effectiveEngine === '3d' ? 'active' : ''}`}
+            onClick={() => onChangeRenderEngine(effectiveEngine === '3d' ? '2d' : '3d')}
+          >
+            {effectiveEngine === '3d' ? '3D 指板' : '2D 轨道'}
+          </button>
 
-          {hasMixed && (
-            <label className="control-field">
-              <span>模式过滤</span>
-              <select
-                value={practiceFilter}
-                onChange={(e) => setPracticeFilter(e.target.value as PracticeFilter)}
-              >
-                <option value="all">双模式（全部）</option>
-                <option value="single">仅单音</option>
-                <option value="chord">仅和弦</option>
-              </select>
-            </label>
-          )}
-
-          <label className="control-field">
-            <span>速度 {Math.round(speed * 100)}%</span>
-            <input
-              type="range"
-              min={0.5}
-              max={1.5}
-              step={0.05}
-              value={speed}
-              onChange={(e) => handleSpeedChange(Number(e.target.value))}
-            />
-          </label>
-
-          <label className="control-field">
-            <span>判定</span>
-            <select
-              value={judgePreset}
-              onChange={(e) => setJudgePreset(e.target.value as JudgePreset)}
+          {effectiveEngine === '3d' && (
+            <button
+              type="button"
+              className={`chip-toggle ${graphicsQuality === 'eco' ? 'active' : ''}`}
+              onClick={() => onChangeQuality(graphicsQuality === 'high' ? 'eco' : 'high')}
             >
-              <option value="lenient">宽松 (±65ms)</option>
-              <option value="standard">标准 (±45ms)</option>
-              <option value="strict">严格 (±30ms)</option>
-            </select>
-          </label>
+              {graphicsQuality === 'high' ? '高画质' : '省电模式'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`chip-toggle ${showMixer ? 'active' : ''}`}
+            onClick={() => setShowMixer((v) => !v)}
+          >
+            混音与练琴选项
+          </button>
+        </div>
+      </section>
+
+      {showMixer && (
+        <section className="panel play-hud">
+          <div className="play-toolbar">
+            {chart && chart.tracks.length > 1 && (
+              <label className="control-field">
+                <span>音轨</span>
+                <select
+                  value={selectedTrackIdx}
+                  onChange={(e) => setSelectedTrackIdx(Number(e.target.value))}
+                >
+                  {chart.tracks.map((t, i) => (
+                    <option key={t.id} value={i}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {hasMixed && (
+              <label className="control-field">
+                <span>模式过滤</span>
+                <select
+                  value={practiceFilter}
+                  onChange={(e) => setPracticeFilter(e.target.value as PracticeFilter)}
+                >
+                  <option value="all">双模式（全部）</option>
+                  <option value="single">仅单音</option>
+                  <option value="chord">仅和弦</option>
+                </select>
+              </label>
+            )}
+
+            <label className="control-field">
+              <span>速度 {Math.round(speed * 100)}%</span>
+              <input
+                type="range"
+                min={0.5}
+                max={1.5}
+                step={0.05}
+                value={speed}
+                onChange={(e) => handleSpeedChange(Number(e.target.value))}
+              />
+            </label>
+
+            <label className="control-field">
+              <span>判定</span>
+              <select
+                value={judgePreset}
+                onChange={(e) => setJudgePreset(e.target.value as JudgePreset)}
+              >
+                <option value="lenient">宽松 (±65ms)</option>
+                <option value="standard">标准 (±45ms)</option>
+                <option value="strict">严格 (±30ms)</option>
+              </select>
+            </label>
+
+            <label className="control-field">
+              <span>真实吉他示范音量 {Math.round(backingVolume * 100)}%</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={backingVolume}
+                onChange={(e) => onChangeBackingVolume(Number(e.target.value))}
+              />
+            </label>
+
+            <label className="control-field">
+              <span>节拍器音量 {Math.round(metronomeVolume * 100)}%</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={metronomeVolume}
+                onChange={(e) => onChangeMetronomeVolume(Number(e.target.value))}
+              />
+            </label>
+
+            <label className="control-field">
+              <span>判定音效音量 {Math.round(sfxVolume * 100)}%</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={sfxVolume}
+                onChange={(e) => onChangeSfxVolume(Number(e.target.value))}
+              />
+            </label>
+          </div>
 
           <div className="toggle-chips">
+            <button
+              type="button"
+              className={`chip-toggle ${backingEnabled ? 'active' : ''}`}
+              onClick={() => onChangeBackingEnabled(!backingEnabled)}
+            >
+              示范伴奏 {backingEnabled ? 'ON' : 'OFF'}
+            </button>
             <button
               type="button"
               className={`chip-toggle ${waitMode ? 'active' : ''}`}
@@ -747,69 +1005,75 @@ export function PlayPage({
             >
               节拍器
             </button>
-            <button
-              type="button"
-              className={`chip-toggle ${viewMode === 'vertical' ? 'active' : ''}`}
-              onClick={() => setViewMode((m) => (m === 'horizontal' ? 'vertical' : 'horizontal'))}
-            >
-              {viewMode === 'horizontal' ? '横向六线谱' : '下落式轨道'}
-            </button>
+            {effectiveEngine === '2d' && (
+              <button
+                type="button"
+                className={`chip-toggle ${viewMode === 'vertical' ? 'active' : ''}`}
+                onClick={() => setViewMode((m) => (m === 'horizontal' ? 'vertical' : 'horizontal'))}
+              >
+                {viewMode === 'horizontal' ? '横向六线谱' : '下落式轨道'}
+              </button>
+            )}
             <button
               type="button"
               className={`chip-toggle ${keyboardSim ? 'active' : ''}`}
               onClick={() => setKeyboardSim((v) => !v)}
-              title="无吉他时可使用键盘 Space / 1-6 模拟击弦测试判定"
             >
               键盘模拟
             </button>
           </div>
-        </div>
 
-        <div className="loop-bar">
-          <button
-            type="button"
-            className={`chip-toggle ${loopEnabled ? 'active' : ''}`}
-            onClick={() => setLoopEnabled((v) => !v)}
-          >
-            A-B 段落循环 {loopEnabled ? 'ON' : 'OFF'}
-          </button>
-          <label className="loop-select">
-            <span>A 小节</span>
-            <select
-              value={loopStartMeasure}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setLoopStartMeasure(v);
-                if (v > loopEndMeasure) setLoopEndMeasure(v);
-              }}
+          <div className="loop-bar">
+            <button
+              type="button"
+              className={`chip-toggle ${loopEnabled ? 'active' : ''}`}
+              onClick={() => setLoopEnabled((v) => !v)}
             >
-              {Array.from({ length: totalMeasures }, (_, i) => (
-                <option key={i} value={i}>
-                  第 {i + 1} 小节
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="loop-select">
-            <span>B 小节</span>
-            <select
-              value={loopEndMeasure}
-              onChange={(e) => setLoopEndMeasure(Math.max(loopStartMeasure, Number(e.target.value)))}
-            >
-              {Array.from({ length: totalMeasures }, (_, i) => (
-                <option key={i} value={i} disabled={i < loopStartMeasure}>
-                  第 {i + 1} 小节
-                </option>
-              ))}
-            </select>
-          </label>
-          {keyboardSim && (
-            <span className="pill-summary">测试模式已开启：按空格键或 1–6 模拟击中音符/和弦</span>
-          )}
-        </div>
+              A-B 循环 {loopEnabled ? 'ON' : 'OFF'}
+            </button>
+            <label className="loop-select">
+              <span>A</span>
+              <select
+                value={loopStartMeasure}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setLoopStartMeasure(v);
+                  if (v > loopEndMeasure) setLoopEndMeasure(v);
+                }}
+              >
+                {Array.from({ length: totalMeasures }, (_, i) => (
+                  <option key={i} value={i}>
+                    第 {i + 1} 小节
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="loop-select">
+              <span>B</span>
+              <select
+                value={loopEndMeasure}
+                onChange={(e) =>
+                  setLoopEndMeasure(Math.max(loopStartMeasure, Number(e.target.value)))
+                }
+              >
+                {Array.from({ length: totalMeasures }, (_, i) => (
+                  <option key={i} value={i} disabled={i < loopStartMeasure}>
+                    第 {i + 1} 小节
+                  </option>
+                ))}
+              </select>
+            </label>
+            {keyboardSim && (
+              <span className="pill-summary">按空格或 1–6 模拟击中音符/和弦</span>
+            )}
+          </div>
+        </section>
+      )}
 
-        {errorMsg && <div className="alert-banner">{errorMsg}</div>}
-      </section>
+      {errorMsg && <div className="alert-banner">{errorMsg}</div>}
+      {webglError && (
+        <div className="warn-banner">WebGL 不可用，已自动切换至 2D Canvas 轨道模式。</div>
+      )}
 
       {hasChords && (
         <ChordDiagramCard
@@ -819,10 +1083,6 @@ export function PlayPage({
           chroma={liveChroma}
         />
       )}
-
-      <section className="panel highway-panel">
-        <canvas ref={canvasRef} className="highway-canvas" />
-      </section>
     </div>
   );
 }

@@ -3,13 +3,21 @@ import { MicCaptureController, type CaptureMode, type RawAudioFrame } from '../a
 import type { ChartDocument } from '../chart';
 import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
-import { loadAudioSettings, saveAudioSettings } from '../storage';
+import {
+  clearPracticeRecords,
+  computeChartBests,
+  listPracticeRecords,
+  loadAudioSettings,
+  saveAudioSettings,
+  type PracticeRecord,
+} from '../storage';
+import { AppearanceDrawer } from './AppearanceDrawer';
 import { CalibrationPanel } from './CalibrationPanel';
 import { LibraryPage } from './LibraryPage';
 import { PlayPage } from './PlayPage';
 import { TunerPage } from './TunerPage';
 
-type TabId = 'play' | 'tuner' | 'library' | 'calibration' | 'overview';
+type TabId = 'play' | 'library' | 'tuner' | 'calibration' | 'overview';
 
 interface CapabilityCheck {
   id: string;
@@ -18,52 +26,14 @@ interface CapabilityCheck {
   detail: string;
 }
 
-interface MilestoneCard {
-  id: string;
-  title: string;
-  status: 'done' | 'next' | 'planned';
-  summary: string;
-}
-
 const REPO_URL = 'https://github.com/AutumnRainLF/FretPulse';
 
-const MILESTONES: readonly MilestoneCard[] = [
-  {
-    id: 'M0',
-    title: '项目脚手架与文档规范',
-    status: 'done',
-    summary: '完成 Vite + React + TS + Vitest + Capacitor 配置、Chart IR 与 TempoMap。',
-  },
-  {
-    id: 'M1',
-    title: '麦克风采集、调音器与延迟校准',
-    status: 'done',
-    summary: 'AudioWorklet 环形缓冲、MPM 基频检测、6 弦标准调音器与 8 拍延迟校准向导。',
-  },
-  {
-    id: 'M2',
-    title: '多格式乐谱导入与 BPM 编译',
-    status: 'done',
-    summary: '支持 Guitar Pro (.gp*)、MusicXML/MXL、MIDI 与 ASCII Tab / ChordPro。',
-  },
-  {
-    id: 'M3',
-    title: '6 弦滚动轨道与单音判定',
-    status: 'done',
-    summary: 'AudioContext 主时钟、拨弦起音检测、0.5x–1.5x 变速、A-B 循环与 Wait Mode。',
-  },
-  {
-    id: 'M4',
-    title: '和弦识别与双模式玩法',
-    status: 'done',
-    summary: '4096 点 FFT → 12 维 Chroma 模板匹配，覆盖 12+ 常用开放和弦与混合谱面。',
-  },
-  {
-    id: 'M5',
-    title: 'Android Capacitor 打包调优',
-    status: 'done',
-    summary: '配置 RECORD_AUDIO 权限、横屏常亮与真机 WebView 音频缓冲校准。',
-  },
+const NAV_ITEMS: ReadonlyArray<{ id: TabId; label: string; shortLabel: string; icon: string }> = [
+  { id: 'play', label: '演奏 (Play)', shortLabel: '演奏', icon: '🎸' },
+  { id: 'library', label: '曲库与导入 (Library)', shortLabel: '曲库', icon: '🎼' },
+  { id: 'tuner', label: '调音器 (Tuner)', shortLabel: '调音', icon: '🎛' },
+  { id: 'calibration', label: '延迟校准 (Calibration)', shortLabel: '校准', icon: '⏱' },
+  { id: 'overview', label: '档案与概览 (Records)', shortLabel: '档案', icon: '🏆' },
 ];
 
 function detectCapabilities(): CapabilityCheck[] {
@@ -76,23 +46,26 @@ function detectCapabilities(): CapabilityCheck[] {
   const hasGetUserMedia =
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-  const hasCanvas2d = (() => {
+  const hasWebGL = (() => {
     if (typeof document === 'undefined') return false;
     const canvas = document.createElement('canvas');
-    return Boolean(canvas.getContext && canvas.getContext('2d'));
+    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
   })();
   const hasIndexedDb = hasWindow && 'indexedDB' in window;
   const isSecure = hasWindow && window.isSecureContext;
   const isCapacitorNative =
     hasWindow &&
-    Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+    Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+        ?.isNativePlatform?.(),
+    );
 
   return [
     {
       id: 'platform',
       label: '运行环境',
       ok: true,
-      detail: isCapacitorNative ? 'Capacitor Android 原生容器' : 'Web 浏览器实时模式',
+      detail: isCapacitorNative ? 'Capacitor Android 竖屏原生容器' : 'Web 浏览器实时模式',
     },
     {
       id: 'secure',
@@ -101,10 +74,16 @@ function detectCapabilities(): CapabilityCheck[] {
       detail: isSecure ? 'HTTPS / localhost 安全上下文就绪' : '需要 HTTPS 或 localhost 才能采集麦克风',
     },
     {
+      id: 'webgl',
+      label: 'WebGL 3D',
+      ok: hasWebGL,
+      detail: hasWebGL ? 'Three.js 3D 指板引擎可用' : '将自动降级为 2D Canvas 轨道',
+    },
+    {
       id: 'audio-ctx',
       label: 'AudioContext',
       ok: hasAudioContext,
-      detail: hasAudioContext ? 'Web Audio API 主时钟可用' : '浏览器不支持 AudioContext',
+      detail: hasAudioContext ? 'Web Audio + 离线 SF2 吉他采样可用' : '浏览器不支持 AudioContext',
     },
     {
       id: 'worklet',
@@ -119,16 +98,10 @@ function detectCapabilities(): CapabilityCheck[] {
       detail: hasGetUserMedia ? '可请求麦克风音频流' : '当前环境无法访问麦克风 API',
     },
     {
-      id: 'canvas',
-      label: 'Canvas 2D',
-      ok: hasCanvas2d,
-      detail: hasCanvas2d ? '6 弦滚动轨道渲染可用' : '不支持 Canvas 2D',
-    },
-    {
       id: 'idb',
       label: 'IndexedDB',
       ok: hasIndexedDb,
-      detail: hasIndexedDb ? '本地离线曲库与成绩缓存可用' : '不支持 IndexedDB',
+      detail: hasIndexedDb ? '离线曲库与练琴档案可用' : '不支持 IndexedDB',
     },
   ];
 }
@@ -137,16 +110,54 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('play');
   const [selectedPlayChart, setSelectedPlayChart] = useState<ChartDocument | null>(null);
   const [settings, setSettings] = useState(() => loadAudioSettings());
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [isMicRunning, setIsMicRunning] = useState(false);
   const [captureMode, setCaptureMode] = useState<CaptureMode | null>(null);
   const [sampleRate, setSampleRate] = useState(48000);
   const [micError, setMicError] = useState<string | null>(null);
+  const [records, setRecords] = useState<PracticeRecord[]>([]);
 
   const micRef = useRef<MicCaptureController | null>(null);
   if (!micRef.current) {
     micRef.current = new MicCaptureController();
   }
   const frameListenersRef = useRef(new Set<(frame: RawAudioFrame) => void>());
+
+  // Apply theme & glass CSS variables globally
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = settings.theme;
+    root.style.setProperty('--glass-blur', `${settings.glassBlurPx}px`);
+    root.style.setProperty('--glass-opacity', String(settings.glassOpacity));
+  }, [settings.theme, settings.glassBlurPx, settings.glassOpacity]);
+
+  const refreshRecords = useCallback(async () => {
+    const list = await listPracticeRecords().catch(() => []);
+    setRecords(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    void refreshRecords();
+  }, [refreshRecords]);
+
+  const chartBests = useMemo(() => computeChartBests(records), [records]);
+  const totalPracticeMin = useMemo(
+    () => Math.round(records.reduce((acc, r) => acc + r.durationSec, 0) / 60),
+    [records],
+  );
+
+  const handleRecordSaved = useCallback(
+    async (chartTitle: string, score: number) => {
+      const existingBest = chartBests.find((b) => b.chartTitle === chartTitle)?.bestScore ?? 0;
+      const isNewBest = score > existingBest;
+      window.setTimeout(() => {
+        void refreshRecords();
+      }, 150);
+      return isNewBest;
+    },
+    [chartBests, refreshRecords],
+  );
 
   const subscribeFrames = useCallback((listener: (frame: RawAudioFrame) => void) => {
     frameListenersRef.current.add(listener);
@@ -200,200 +211,259 @@ export function App() {
   const passedCount = capabilities.filter((c) => c.ok).length;
 
   return (
-    <div className="app-shell">
-      <header className="top-bar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            FP
-          </div>
-          <div>
-            <h1>
-              弦律 FretPulse <span className="version">v{APP_VERSION}</span>
-            </h1>
-            <p className="subtitle">基于麦克风音频识别的现实吉他音游 · Web &amp; Android</p>
-          </div>
-        </div>
-        <div className="top-actions">
-          <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
-          <span className="badge badge-ready">M5 Ready</span>
-          <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
-            GitHub 仓库
-          </a>
-        </div>
-      </header>
+    <div className="app-root">
+      {/* Ambient aurora backdrop so Frosted Glass & Acrylic panels visibly refract light */}
+      <div className="ambient-bg" aria-hidden="true">
+        <div className="orb orb-1" />
+        <div className="orb orb-2" />
+        <div className="orb orb-3" />
+      </div>
 
-      <nav className="tab-bar" role="tablist" aria-label="功能导航">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'play'}
-          className={`tab-btn ${activeTab === 'play' ? 'active' : ''}`}
-          onClick={() => setActiveTab('play')}
-        >
-          演奏 (Play)
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'tuner'}
-          className={`tab-btn ${activeTab === 'tuner' ? 'active' : ''}`}
-          onClick={() => setActiveTab('tuner')}
-        >
-          调音器 (Tuner)
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'library'}
-          className={`tab-btn ${activeTab === 'library' ? 'active' : ''}`}
-          onClick={() => setActiveTab('library')}
-        >
-          曲库与导入 (Library)
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'calibration'}
-          className={`tab-btn ${activeTab === 'calibration' ? 'active' : ''}`}
-          onClick={() => setActiveTab('calibration')}
-        >
-          延迟校准 (Calibration)
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'overview'}
-          className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          系统概览 (Overview)
-        </button>
+      <div className="app-shell">
+        <header className="top-bar">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              FP
+            </div>
+            <div>
+              <h1>
+                弦律 FretPulse <span className="version">v{APP_VERSION}</span>
+              </h1>
+              <p className="subtitle">3D 真实吉他音游 · 离线 SF2 采样 · 毛玻璃/亚克力主题</p>
+            </div>
+          </div>
+          <div className="top-actions">
+            <button
+              type="button"
+              className={`chip-toggle appearance-btn ${appearanceOpen ? 'active' : ''}`}
+              onClick={() => setAppearanceOpen((v) => !v)}
+            >
+              🎨 外观与音色
+            </button>
+            <span className="badge badge-offset">
+              延迟 {Math.round(settings.calibratedOffsetMs)} ms
+            </span>
+            <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </div>
+        </header>
+
+        {appearanceOpen && (
+          <AppearanceDrawer
+            theme={settings.theme}
+            glassBlurPx={settings.glassBlurPx}
+            glassOpacity={settings.glassOpacity}
+            guitarTone={settings.guitarTone}
+            renderEngine={settings.renderEngine}
+            graphicsQuality={settings.graphicsQuality}
+            onChangeTheme={(theme) => updateSettings({ theme })}
+            onChangeBlur={(glassBlurPx) => updateSettings({ glassBlurPx })}
+            onChangeOpacity={(glassOpacity) => updateSettings({ glassOpacity })}
+            onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+            onChangeEngine={(renderEngine) => updateSettings({ renderEngine })}
+            onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+            onClose={() => setAppearanceOpen(false)}
+          />
+        )}
+
+        {/* Desktop top tab bar */}
+        <nav className="tab-bar desktop-tabs" role="tablist" aria-label="功能导航">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === item.id}
+              className={`tab-btn ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <main className="main-content">
+          {activeTab === 'play' && (
+            <PlayPage
+              chart={selectedPlayChart}
+              mic={micRef.current}
+              isMicRunning={isMicRunning}
+              calibratedOffsetMs={settings.calibratedOffsetMs}
+              noiseGateRms={settings.noiseGateRms}
+              a4Hz={settings.a4Hz}
+              selectedDeviceId={settings.preferredDeviceId}
+              guitarTone={settings.guitarTone}
+              backingEnabled={settings.backingEnabled}
+              backingVolume={settings.backingVolume}
+              metronomeVolume={settings.metronomeVolume}
+              sfxVolume={settings.sfxVolume}
+              renderEngine={settings.renderEngine}
+              graphicsQuality={settings.graphicsQuality}
+              theme={settings.theme}
+              onStartMic={handleStartMic}
+              subscribeFrames={subscribeFrames}
+              onBackToLibrary={() => setActiveTab('library')}
+              onGoToCalibration={() => setActiveTab('calibration')}
+              onChartLoaded={(c) => setSelectedPlayChart(c)}
+              onChangeBackingEnabled={(backingEnabled) => updateSettings({ backingEnabled })}
+              onChangeBackingVolume={(backingVolume) => updateSettings({ backingVolume })}
+              onChangeMetronomeVolume={(metronomeVolume) => updateSettings({ metronomeVolume })}
+              onChangeSfxVolume={(sfxVolume) => updateSettings({ sfxVolume })}
+              onChangeRenderEngine={(renderEngine) => updateSettings({ renderEngine })}
+              onChangeQuality={(graphicsQuality) => updateSettings({ graphicsQuality })}
+              onRecordSaved={handleRecordSaved}
+              errorMsg={micError}
+            />
+          )}
+
+          {activeTab === 'library' && (
+            <LibraryPage
+              guitarTone={settings.guitarTone}
+              chartBests={chartBests}
+              onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+              onSelectPlayChart={(c) => {
+                setSelectedPlayChart(c);
+                setActiveTab('play');
+              }}
+            />
+          )}
+
+          {activeTab === 'tuner' && (
+            <TunerPage
+              mic={micRef.current}
+              isMicRunning={isMicRunning}
+              captureMode={captureMode}
+              sampleRate={sampleRate}
+              selectedDeviceId={settings.preferredDeviceId}
+              a4Hz={settings.a4Hz}
+              noiseGateRms={settings.noiseGateRms}
+              guitarTone={settings.guitarTone}
+              onStartMic={handleStartMic}
+              onStopMic={handleStopMic}
+              onChangeDevice={(preferredDeviceId) => updateSettings({ preferredDeviceId })}
+              onChangeA4={(a4Hz) => updateSettings({ a4Hz })}
+              onChangeNoiseGate={(noiseGateRms) => updateSettings({ noiseGateRms })}
+              onChangeTone={(guitarTone) => updateSettings({ guitarTone })}
+              subscribeFrames={subscribeFrames}
+              errorMsg={micError}
+            />
+          )}
+
+          {activeTab === 'calibration' && (
+            <CalibrationPanel
+              mic={micRef.current}
+              isMicRunning={isMicRunning}
+              savedOffsetMs={settings.calibratedOffsetMs}
+              noiseGateRms={settings.noiseGateRms}
+              selectedDeviceId={settings.preferredDeviceId}
+              onStartMic={handleStartMic}
+              onSaveOffsetMs={(calibratedOffsetMs) => updateSettings({ calibratedOffsetMs })}
+              subscribeFrames={subscribeFrames}
+              errorMsg={micError}
+            />
+          )}
+
+          {activeTab === 'overview' && (
+            <div className="page-stack">
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>练琴成绩档案（IndexedDB 本地保存）</h2>
+                  <div className="chart-actions">
+                    <span className="pill-summary">
+                      共 {records.length} 次 · 累计 {totalPracticeMin} 分钟
+                    </span>
+                    {records.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-danger-outline"
+                        onClick={() => void clearPracticeRecords().then(refreshRecords)}
+                      >
+                        清空档案
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {chartBests.length === 0 ? (
+                  <p className="empty-hint">还没有演奏记录，去「演奏」页完成一首曲目吧。</p>
+                ) : (
+                  <div className="records-list">
+                    {chartBests.map((b) => (
+                      <div key={b.chartTitle} className="saved-card">
+                        <div>
+                          <strong>{b.chartTitle}</strong>
+                          <div className="saved-meta">
+                            <span>最高分 {b.bestScore.toLocaleString()}</span>
+                            <span>最佳准确率 {b.bestAccuracyPct.toFixed(1)}%</span>
+                            <span>最大连击 {b.bestCombo}</span>
+                            <span>练习 {b.playCount} 次</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>设备能力自检</h2>
+                  <span className="pill-summary">
+                    {passedCount} / {capabilities.length} 项通过
+                  </span>
+                </div>
+                <div className="capability-grid">
+                  {capabilities.map((cap) => (
+                    <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
+                      <div className="cap-row">
+                        <span className="cap-name">{cap.label}</span>
+                        <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
+                          {cap.ok ? 'OK' : 'WARN'}
+                        </span>
+                      </div>
+                      <p className="cap-detail">{cap.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="panel">
+                <div className="panel-header">
+                  <h2>标准调弦参考（EADGBE）</h2>
+                  <span className="pill-summary">A4 = {settings.a4Hz} Hz</span>
+                </div>
+                <div className="tuning-strip">
+                  {STANDARD_STRING_SPECS.map((s) => (
+                    <div key={s.stringNumber} className="string-chip">
+                      <span className="string-idx">{s.label}</span>
+                      <span className="string-note">{s.noteName}</span>
+                      <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile portrait fixed bottom glass navigation bar */}
+      <nav className="bottom-nav" aria-label="移动端底部导航">
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`bottom-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+            onClick={() => setActiveTab(item.id)}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">
+              {item.icon}
+            </span>
+            <span>{item.shortLabel}</span>
+          </button>
+        ))}
       </nav>
-
-      <main className="main-content">
-        {activeTab === 'play' && (
-          <PlayPage
-            chart={selectedPlayChart}
-            mic={micRef.current}
-            isMicRunning={isMicRunning}
-            calibratedOffsetMs={settings.calibratedOffsetMs}
-            noiseGateRms={settings.noiseGateRms}
-            a4Hz={settings.a4Hz}
-            selectedDeviceId={settings.preferredDeviceId}
-            onStartMic={handleStartMic}
-            subscribeFrames={subscribeFrames}
-            onBackToLibrary={() => setActiveTab('library')}
-            onGoToCalibration={() => setActiveTab('calibration')}
-            onChartLoaded={(c) => setSelectedPlayChart(c)}
-            errorMsg={micError}
-          />
-        )}
-
-        {activeTab === 'tuner' && (
-          <TunerPage
-            mic={micRef.current}
-            isMicRunning={isMicRunning}
-            captureMode={captureMode}
-            sampleRate={sampleRate}
-            selectedDeviceId={settings.preferredDeviceId}
-            a4Hz={settings.a4Hz}
-            noiseGateRms={settings.noiseGateRms}
-            onStartMic={handleStartMic}
-            onStopMic={handleStopMic}
-            onChangeDevice={(preferredDeviceId) => updateSettings({ preferredDeviceId })}
-            onChangeA4={(a4Hz) => updateSettings({ a4Hz })}
-            onChangeNoiseGate={(noiseGateRms) => updateSettings({ noiseGateRms })}
-            subscribeFrames={subscribeFrames}
-            errorMsg={micError}
-          />
-        )}
-
-        {activeTab === 'library' && (
-          <LibraryPage
-            onSelectPlayChart={(c) => {
-              setSelectedPlayChart(c);
-              setActiveTab('play');
-            }}
-          />
-        )}
-
-        {activeTab === 'calibration' && (
-          <CalibrationPanel
-            mic={micRef.current}
-            isMicRunning={isMicRunning}
-            savedOffsetMs={settings.calibratedOffsetMs}
-            noiseGateRms={settings.noiseGateRms}
-            selectedDeviceId={settings.preferredDeviceId}
-            onStartMic={handleStartMic}
-            onSaveOffsetMs={(calibratedOffsetMs) => updateSettings({ calibratedOffsetMs })}
-            subscribeFrames={subscribeFrames}
-            errorMsg={micError}
-          />
-        )}
-
-        {activeTab === 'overview' && (
-          <div className="page-stack">
-            <section className="panel">
-              <div className="panel-header">
-                <h2>浏览器实时音频能力自检</h2>
-                <span className="pill-summary">
-                  {passedCount} / {capabilities.length} 项通过
-                </span>
-              </div>
-              <div className="capability-grid">
-                {capabilities.map((cap) => (
-                  <div key={cap.id} className={`cap-card ${cap.ok ? 'cap-ok' : 'cap-warn'}`}>
-                    <div className="cap-row">
-                      <span className="cap-name">{cap.label}</span>
-                      <span className={`cap-badge ${cap.ok ? 'ok' : 'warn'}`}>
-                        {cap.ok ? 'OK' : 'WARN'}
-                      </span>
-                    </div>
-                    <p className="cap-detail">{cap.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="panel-header">
-                <h2>标准调弦参考（EADGBE）</h2>
-                <span className="pill-summary">A4 = {settings.a4Hz} Hz</span>
-              </div>
-              <div className="tuning-strip">
-                {STANDARD_STRING_SPECS.map((s) => (
-                  <div key={s.stringNumber} className="string-chip">
-                    <span className="string-idx">{s.label}</span>
-                    <span className="string-note">{s.noteName}</span>
-                    <span className="string-freq">{s.freqHz.toFixed(2)} Hz</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="panel-header">
-                <h2>里程碑进度（M0 – M5）</h2>
-                <span className="pill-summary">M0–M5 全部完成</span>
-              </div>
-              <div className="milestone-grid">
-                {MILESTONES.map((m) => (
-                  <article key={m.id} className={`milestone-card status-${m.status}`}>
-                    <div className="milestone-head">
-                      <span className="milestone-id">{m.id}</span>
-                      <span className="milestone-tag">
-                        {m.status === 'done' ? '已完成' : m.status === 'next' ? '下一步' : '规划中'}
-                      </span>
-                    </div>
-                    <h3>{m.title}</h3>
-                    <p>{m.summary}</p>
-                  </article>
-                ))}
-              </div>
-            </section>
-          </div>
-        )}
-      </main>
     </div>
   );
 }

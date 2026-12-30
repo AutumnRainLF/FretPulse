@@ -12,3 +12,5 @@ export {
   type ChordDiagramDot,
   type ChordDiagramLayout,
 } from './fretOverlay';
+
+export { Highway3DRenderer, type Highway3DRenderParams } from './highway3dRenderer';

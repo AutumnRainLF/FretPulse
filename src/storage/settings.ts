@@ -1,7 +1,9 @@
 import { DEFAULT_OFFSET_MS_ANDROID, DEFAULT_OFFSET_MS_DESKTOP } from '../audio/micCapture';
+import type { GuitarToneId } from '../audio/realGuitarPlayer';
 
-export const STORAGE_DB_NAME = 'fretpulse-db';
-export const STORAGE_DB_VERSION = 1;
+export type ThemeId = 'frosted' | 'acrylic' | 'neon' | 'studio';
+export type RenderEngineMode = '3d' | '2d';
+export type GraphicsQuality = 'high' | 'eco';
 
 export const STORAGE_KEYS = {
   calibratedOffsetMs: 'fretpulse.calibratedOffsetMs',
@@ -9,6 +11,16 @@ export const STORAGE_KEYS = {
   noiseGateRms: 'fretpulse.noiseGateRms',
   a4Hz: 'fretpulse.a4Hz',
   preferredDeviceId: 'fretpulse.preferredDeviceId',
+  guitarTone: 'fretpulse.guitarTone',
+  backingEnabled: 'fretpulse.backingEnabled',
+  backingVolume: 'fretpulse.backingVolume',
+  metronomeVolume: 'fretpulse.metronomeVolume',
+  sfxVolume: 'fretpulse.sfxVolume',
+  renderEngine: 'fretpulse.renderEngine',
+  graphicsQuality: 'fretpulse.graphicsQuality',
+  theme: 'fretpulse.theme',
+  glassBlurPx: 'fretpulse.glassBlurPx',
+  glassOpacity: 'fretpulse.glassOpacity',
 } as const;
 
 export interface UserAudioSettings {
@@ -16,6 +28,16 @@ export interface UserAudioSettings {
   noiseGateRms: number;
   a4Hz: number;
   preferredDeviceId: string | null;
+  guitarTone: GuitarToneId;
+  backingEnabled: boolean;
+  backingVolume: number;
+  metronomeVolume: number;
+  sfxVolume: number;
+  renderEngine: RenderEngineMode;
+  graphicsQuality: GraphicsQuality;
+  theme: ThemeId;
+  glassBlurPx: number;
+  glassOpacity: number;
 }
 
 export function getDefaultOffsetMs(): number {
@@ -36,28 +58,82 @@ function getStorage(): Storage | null {
   return null;
 }
 
+function clamp(v: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
+function defaultSettings(): UserAudioSettings {
+  return {
+    calibratedOffsetMs: getDefaultOffsetMs(),
+    noiseGateRms: 0.008,
+    a4Hz: 440,
+    preferredDeviceId: null,
+    guitarTone: 'steel',
+    backingEnabled: true,
+    backingVolume: 0.65,
+    metronomeVolume: 0.7,
+    sfxVolume: 0.45,
+    renderEngine: '3d',
+    graphicsQuality: 'high',
+    theme: 'frosted',
+    glassBlurPx: 18,
+    glassOpacity: 0.68,
+  };
+}
+
 export function loadAudioSettings(): UserAudioSettings {
   const storage = getStorage();
-  const defaultOffset = getDefaultOffsetMs();
-  if (!storage) {
-    return {
-      calibratedOffsetMs: defaultOffset,
-      noiseGateRms: 0.008,
-      a4Hz: 440,
-      preferredDeviceId: null,
-    };
-  }
+  const defaults = defaultSettings();
+  if (!storage) return defaults;
 
   const rawOffset = Number(storage.getItem(STORAGE_KEYS.calibratedOffsetMs));
   const rawGate = Number(storage.getItem(STORAGE_KEYS.noiseGateRms));
   const rawA4 = Number(storage.getItem(STORAGE_KEYS.a4Hz));
   const deviceId = storage.getItem(STORAGE_KEYS.preferredDeviceId);
 
+  const rawTone = storage.getItem(STORAGE_KEYS.guitarTone);
+  const guitarTone: GuitarToneId =
+    rawTone === 'steel' || rawTone === 'nylon' || rawTone === 'clean' || rawTone === 'overdrive'
+      ? rawTone
+      : defaults.guitarTone;
+
+  const rawBackingEnabled = storage.getItem(STORAGE_KEYS.backingEnabled);
+  const rawBackingVol = storage.getItem(STORAGE_KEYS.backingVolume);
+  const rawMetroVol = storage.getItem(STORAGE_KEYS.metronomeVolume);
+  const rawSfxVol = storage.getItem(STORAGE_KEYS.sfxVolume);
+
+  const rawEngine = storage.getItem(STORAGE_KEYS.renderEngine);
+  const renderEngine: RenderEngineMode = rawEngine === '2d' || rawEngine === '3d' ? rawEngine : defaults.renderEngine;
+
+  const rawQuality = storage.getItem(STORAGE_KEYS.graphicsQuality);
+  const graphicsQuality: GraphicsQuality =
+    rawQuality === 'high' || rawQuality === 'eco' ? rawQuality : defaults.graphicsQuality;
+
+  const rawTheme = storage.getItem(STORAGE_KEYS.theme);
+  const theme: ThemeId =
+    rawTheme === 'frosted' || rawTheme === 'acrylic' || rawTheme === 'neon' || rawTheme === 'studio'
+      ? rawTheme
+      : defaults.theme;
+
+  const rawBlur = storage.getItem(STORAGE_KEYS.glassBlurPx);
+  const rawOpacity = storage.getItem(STORAGE_KEYS.glassOpacity);
+
   return {
-    calibratedOffsetMs: Number.isFinite(rawOffset) ? rawOffset : defaultOffset,
-    noiseGateRms: Number.isFinite(rawGate) && rawGate > 0 ? rawGate : 0.008,
-    a4Hz: Number.isFinite(rawA4) && rawA4 >= 415 && rawA4 <= 466 ? rawA4 : 440,
+    calibratedOffsetMs: Number.isFinite(rawOffset) ? rawOffset : defaults.calibratedOffsetMs,
+    noiseGateRms: Number.isFinite(rawGate) && rawGate > 0 ? rawGate : defaults.noiseGateRms,
+    a4Hz: Number.isFinite(rawA4) && rawA4 >= 415 && rawA4 <= 466 ? rawA4 : defaults.a4Hz,
     preferredDeviceId: deviceId && deviceId.length > 0 ? deviceId : null,
+    guitarTone,
+    backingEnabled: rawBackingEnabled === null ? defaults.backingEnabled : rawBackingEnabled === '1',
+    backingVolume: rawBackingVol !== null ? clamp(Number(rawBackingVol), 0, 1, defaults.backingVolume) : defaults.backingVolume,
+    metronomeVolume: rawMetroVol !== null ? clamp(Number(rawMetroVol), 0, 1, defaults.metronomeVolume) : defaults.metronomeVolume,
+    sfxVolume: rawSfxVol !== null ? clamp(Number(rawSfxVol), 0, 1, defaults.sfxVolume) : defaults.sfxVolume,
+    renderEngine,
+    graphicsQuality,
+    theme,
+    glassBlurPx: rawBlur !== null ? clamp(Number(rawBlur), 4, 32, defaults.glassBlurPx) : defaults.glassBlurPx,
+    glassOpacity: rawOpacity !== null ? clamp(Number(rawOpacity), 0.35, 0.92, defaults.glassOpacity) : defaults.glassOpacity,
   };
 }
 
@@ -73,6 +149,17 @@ export function saveAudioSettings(partial: Partial<UserAudioSettings>): UserAudi
     storage.setItem(STORAGE_KEYS.calibratedOffsetMs, String(Math.round(next.calibratedOffsetMs)));
     storage.setItem(STORAGE_KEYS.noiseGateRms, String(next.noiseGateRms));
     storage.setItem(STORAGE_KEYS.a4Hz, String(next.a4Hz));
+    storage.setItem(STORAGE_KEYS.guitarTone, next.guitarTone);
+    storage.setItem(STORAGE_KEYS.backingEnabled, next.backingEnabled ? '1' : '0');
+    storage.setItem(STORAGE_KEYS.backingVolume, String(next.backingVolume));
+    storage.setItem(STORAGE_KEYS.metronomeVolume, String(next.metronomeVolume));
+    storage.setItem(STORAGE_KEYS.sfxVolume, String(next.sfxVolume));
+    storage.setItem(STORAGE_KEYS.renderEngine, next.renderEngine);
+    storage.setItem(STORAGE_KEYS.graphicsQuality, next.graphicsQuality);
+    storage.setItem(STORAGE_KEYS.theme, next.theme);
+    storage.setItem(STORAGE_KEYS.glassBlurPx, String(next.glassBlurPx));
+    storage.setItem(STORAGE_KEYS.glassOpacity, String(next.glassOpacity));
+
     if (next.preferredDeviceId) {
       storage.setItem(STORAGE_KEYS.preferredDeviceId, next.preferredDeviceId);
     } else {

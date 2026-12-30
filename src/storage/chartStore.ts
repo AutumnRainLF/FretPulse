@@ -1,33 +1,14 @@
 import type { ChartDocument } from '../chart/types';
-import { STORAGE_DB_NAME, STORAGE_DB_VERSION } from './settings';
+import { CHARTS_STORE, hasIndexedDb, openFretPulseDb } from './db';
 
-const CHARTS_STORE = 'charts';
 const memoryFallback = new Map<string, ChartDocument>();
-
-function hasIndexedDb(): boolean {
-  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
-}
-
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = window.indexedDB.open(STORAGE_DB_NAME, STORAGE_DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(CHARTS_STORE)) {
-        db.createObjectStore(CHARTS_STORE, { keyPath: 'id' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
-  });
-}
 
 export async function saveChart(chart: ChartDocument): Promise<void> {
   if (!hasIndexedDb()) {
     memoryFallback.set(chart.id, chart);
     return;
   }
-  const db = await openDb();
+  const db = await openFretPulseDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(CHARTS_STORE, 'readwrite');
@@ -46,7 +27,7 @@ export async function listSavedCharts(): Promise<ChartDocument[]> {
       b.meta.createdAt.localeCompare(a.meta.createdAt),
     );
   }
-  const db = await openDb();
+  const db = await openFretPulseDb();
   try {
     const list = await new Promise<ChartDocument[]>((resolve, reject) => {
       const tx = db.transaction(CHARTS_STORE, 'readonly');
@@ -64,7 +45,7 @@ export async function getChart(id: string): Promise<ChartDocument | null> {
   if (!hasIndexedDb()) {
     return memoryFallback.get(id) ?? null;
   }
-  const db = await openDb();
+  const db = await openFretPulseDb();
   try {
     return await new Promise<ChartDocument | null>((resolve, reject) => {
       const tx = db.transaction(CHARTS_STORE, 'readonly');
@@ -82,7 +63,7 @@ export async function deleteChart(id: string): Promise<void> {
     memoryFallback.delete(id);
     return;
   }
-  const db = await openDb();
+  const db = await openFretPulseDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(CHARTS_STORE, 'readwrite');

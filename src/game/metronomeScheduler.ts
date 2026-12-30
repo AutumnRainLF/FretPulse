@@ -75,8 +75,9 @@ export class MetronomeScheduler {
     currentSongMs: number,
     speed: number,
     lookaheadMs = 150,
+    volume = 0.7,
   ): void {
-    if (!this.enabled) return;
+    if (!this.enabled || volume <= 0.01) return;
     const safeSpeed = Math.max(0.5, Math.min(1.5, speed));
     const horizonSongMs = currentSongMs + lookaheadMs * safeSpeed;
 
@@ -86,7 +87,7 @@ export class MetronomeScheduler {
 
       if (beat.songMs >= currentSongMs - 30) {
         const deltaRealSec = Math.max(0, (beat.songMs - currentSongMs) / (1000 * safeSpeed));
-        scheduleClick(ctx, ctx.currentTime + deltaRealSec, beat.isDownbeat);
+        scheduleClick(ctx, ctx.currentTime + deltaRealSec, beat.isDownbeat, volume);
       }
       this.nextIndex += 1;
     }

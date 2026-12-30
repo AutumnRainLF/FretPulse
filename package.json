@@ -28,13 +28,15 @@
     "meyda": "^5.6.3",
     "pitchy": "^4.1.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@capacitor/android": "^9.2.1",
     "@capacitor/cli": "^9.2.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "eslint": "^10.17.0",
     "prettier": "^3.10.3",

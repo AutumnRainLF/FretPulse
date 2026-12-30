@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { playReferenceTone, scheduleClick } from '../audio';
+import {
+  GUITAR_TONE_PRESETS,
+  realGuitarPlayer,
+  scheduleClick,
+  type GuitarToneId,
+} from '../audio';
 import {
   DEMO_CHART_PRESETS,
   compileChartFromBytes,
@@ -8,8 +13,12 @@ import {
   type ChartDocument,
   type ChartNote,
 } from '../chart';
-import { midiToFreq } from '../dsp/musicTheory';
-import { deleteChart, listSavedCharts, saveChart } from '../storage';
+import {
+  deleteChart,
+  listSavedCharts,
+  saveChart,
+  type ChartBestRecord,
+} from '../storage';
 
 const STRING_LABELS = ['1e', '2B', '3G', '4D', '5A', '6E'] as const;
 
@@ -40,9 +49,17 @@ function getTotalDurationMs(notes: readonly ChartNote[]): number {
 
 export interface LibraryPageProps {
   onSelectPlayChart?: (chart: ChartDocument) => void;
+  guitarTone?: GuitarToneId;
+  onChangeTone?: (tone: GuitarToneId) => void;
+  chartBests?: readonly ChartBestRecord[];
 }
 
-export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
+export function LibraryPage({
+  onSelectPlayChart,
+  guitarTone = 'steel',
+  onChangeTone,
+  chartBests = [],
+}: LibraryPageProps = {}) {
   const [activeChart, setActiveChart] = useState<ChartDocument | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -202,6 +219,7 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    await realGuitarPlayer.ensureLoaded(ctx);
 
     const startAtSec = ctx.currentTime + 0.15;
     const maxPreviewMs = 16000;
@@ -213,29 +231,31 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
     const numClicks = Math.ceil(scaledTotalMs / 1000 / scaledBeatSec);
     const beatsPerBar = activeChart.timeSignatures[0]?.numerator ?? 4;
     for (let i = 0; i < numClicks; i += 1) {
-      scheduleClick(ctx, startAtSec + i * scaledBeatSec, i % beatsPerBar === 0);
+      scheduleClick(ctx, startAtSec + i * scaledBeatSec, i % beatsPerBar === 0, 0.55);
     }
 
-    // Schedule note/chord reference tones via setTimeout anchored loosely for lightweight preview
+    // Schedule real SF2 guitar notes & strummed chords anchored directly to AudioContext.currentTime
     for (const note of track.notes) {
       const scaledStartMs = scaleMsBySpeed(note.startMs, speed);
       if (scaledStartMs > maxPreviewMs) break;
-      const delayMs = Math.max(0, (startAtSec - ctx.currentTime) * 1000 + scaledStartMs);
-      window.setTimeout(() => {
-        if (previewCtxRef.current !== ctx || ctx.state === 'closed') return;
-        if (note.kind === 'single') {
-          playReferenceTone(ctx, midiToFreq(note.midi), 0.35);
-        } else {
-          const subset = note.midiPitches.slice(0, 4);
-          subset.forEach((p, idx) => {
-            window.setTimeout(() => {
-              if (previewCtxRef.current === ctx && ctx.state !== 'closed') {
-                playReferenceTone(ctx, midiToFreq(p), 0.6);
-              }
-            }, idx * 22);
-          });
-        }
-      }, delayMs);
+      const whenSec = startAtSec + scaledStartMs / 1000;
+      const durSec = Math.max(0.25, Math.min(2.2, scaleMsBySpeed(note.durationMs, speed) / 1000));
+      if (note.kind === 'single') {
+        realGuitarPlayer.scheduleNote(ctx, note.midi, {
+          tone: guitarTone,
+          whenSec,
+          durationSec: durSec,
+          volume: 0.78,
+        });
+      } else {
+        realGuitarPlayer.scheduleChordStrum(ctx, note.midiPitches, {
+          tone: guitarTone,
+          whenSec,
+          durationSec: durSec,
+          volume: 0.78,
+          strumDir: note.strumDir,
+        });
+      }
     }
 
     setIsPreviewing(true);
@@ -449,8 +469,24 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
               className={`btn-primary ${isPreviewing ? 'btn-stop' : ''}`}
               onClick={() => (isPreviewing ? stopPreview() : void handleStartPreview())}
             >
-              {isPreviewing ? '停止试听' : '试听节拍与音符（前 16s）'}
+              {isPreviewing ? '停止试听' : '真实吉他试听（前 16s）'}
             </button>
+
+            {onChangeTone && (
+              <label className="control-field">
+                <span>试听音色</span>
+                <select
+                  value={guitarTone}
+                  onChange={(e) => onChangeTone(e.target.value as GuitarToneId)}
+                >
+                  {GUITAR_TONE_PRESETS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
           <div className="timeline-scroll" aria-label="6 弦谱面时间轴预览">
@@ -518,7 +554,9 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
           <p className="empty-hint">暂无已保存乐谱。导入文件或加载示例谱后点击“保存到本地曲库”。</p>
         ) : (
           <div className="saved-list">
-            {savedCharts.map((item) => (
+            {savedCharts.map((item) => {
+              const best = chartBests.find((b) => b.chartTitle === item.meta.title);
+              return (
               <div key={item.id} className="saved-card">
                 <div>
                   <strong>{item.meta.title}</strong>
@@ -526,6 +564,11 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
                     <span>{item.meta.sourceFormat.toUpperCase()}</span>
                     <span>{formatTempoSummary(item, 1)}</span>
                     <span>{item.tracks[0]?.notes.length ?? 0} 事件</span>
+                    {best && (
+                      <span className="best-badge">
+                        最佳 {best.bestScore.toLocaleString()} · {best.bestAccuracyPct.toFixed(1)}%
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="saved-actions">
@@ -556,7 +599,8 @@ export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

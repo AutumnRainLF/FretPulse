@@ -5,6 +5,7 @@ export interface ResultPageProps {
   trackName: string;
   speed: number;
   stats: GameStatsSnapshot;
+  isNewBest?: boolean;
   onRetry: () => void;
   onBackToLibrary: () => void;
   onGoToCalibration: () => void;
@@ -50,6 +51,7 @@ export function ResultPage({
   trackName,
   speed,
   stats,
+  isNewBest = false,
   onRetry,
   onBackToLibrary,
   onGoToCalibration,
@@ -65,7 +67,10 @@ export function ResultPage({
         <div className="result-rank-wrap">
           <div className={`rank-badge rank-${rank}`}>{rank}</div>
           <div>
-            <h2>{title}</h2>
+            <h2>
+              {title}{' '}
+              {isNewBest && <span className="new-best-badge">NEW BEST</span>}
+            </h2>
             <p className="subtitle">
               音轨：{trackName} · 速度 {Math.round(speed * 100)}%
             </p>

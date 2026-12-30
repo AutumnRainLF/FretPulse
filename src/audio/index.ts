@@ -12,7 +12,7 @@ export {
 } from './micCapture';
 
 export { AudioClock } from './audioClock';
-export { playReferenceTone, scheduleClick } from './clickSynth';
+export { playJudgeFeedbackSfx, playReferenceTone, scheduleClick } from './clickSynth';
 export {
   CALIBRATION_BPM,
   CALIBRATION_COUNT_IN_BEATS,
@@ -27,3 +27,20 @@ export {
 } from './latencyCalibration';
 
 export { ScreenWakeLockController } from './wakeLock';
+export {
+  findZoneForMidi,
+  parseSf2Bank,
+  type Sf2Bank,
+  type Sf2SampleData,
+  type Sf2SampleZone,
+} from './sf2Parser';
+export {
+  GUITAR_TONE_PRESETS,
+  RealGuitarPlayer,
+  realGuitarPlayer,
+  type GuitarToneId,
+  type GuitarToneSpec,
+  type ScheduleChordOptions,
+  type ScheduleNoteOptions,
+} from './realGuitarPlayer';
+export { BackingTrackScheduler } from './backingTrackScheduler';

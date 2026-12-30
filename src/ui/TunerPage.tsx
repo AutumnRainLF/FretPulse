@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  GUITAR_TONE_PRESETS,
   listAudioInputDevices,
-  playReferenceTone,
+  realGuitarPlayer,
   type AudioInputDeviceInfo,
   type CaptureMode,
+  type GuitarToneId,
   type MicCaptureController,
   type RawAudioFrame,
 } from '../audio';
@@ -26,11 +28,13 @@ export interface TunerPageProps {
   selectedDeviceId: string | null;
   a4Hz: number;
   noiseGateRms: number;
+  guitarTone: GuitarToneId;
   onStartMic: (deviceId?: string | null) => Promise<void>;
   onStopMic: () => Promise<void>;
   onChangeDevice: (deviceId: string | null) => void;
   onChangeA4: (a4Hz: number) => void;
   onChangeNoiseGate: (rms: number) => void;
+  onChangeTone: (tone: GuitarToneId) => void;
   subscribeFrames: (listener: (frame: RawAudioFrame) => void) => () => void;
   errorMsg: string | null;
 }
@@ -45,11 +49,13 @@ export function TunerPage({
   selectedDeviceId,
   a4Hz,
   noiseGateRms,
+  guitarTone,
   onStartMic,
   onStopMic,
   onChangeDevice,
   onChangeA4,
   onChangeNoiseGate,
+  onChangeTone,
   subscribeFrames,
   errorMsg,
 }: TunerPageProps) {
@@ -183,7 +189,6 @@ export function TunerPage({
   }, []);
 
   const handlePlayReference = async (midi: number) => {
-    const freqHz = midiToFreq(midi, a4Hz);
     let ctx = mic.getAudioContext();
     if (!ctx || ctx.state === 'closed') {
       if (!refAudioCtxRef.current || refAudioCtxRef.current.state === 'closed') {
@@ -197,7 +202,12 @@ export function TunerPage({
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    playReferenceTone(ctx, freqHz, 1.4);
+    await realGuitarPlayer.ensureLoaded(ctx);
+    realGuitarPlayer.scheduleNote(ctx, midi, {
+      tone: guitarTone,
+      durationSec: 1.5,
+      volume: 0.85,
+    });
   };
 
   const gateDb = Math.round(rmsToDbFs(noiseGateRms));
@@ -261,6 +271,20 @@ export function TunerPage({
               {A4_OPTIONS.map((hz) => (
                 <option key={hz} value={hz}>
                   {hz} Hz
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="control-field">
+            <span>参考音色</span>
+            <select
+              value={guitarTone}
+              onChange={(e) => onChangeTone(e.target.value as GuitarToneId)}
+            >
+              {GUITAR_TONE_PRESETS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
                 </option>
               ))}
             </select>
