@@ -38,7 +38,11 @@ function getTotalDurationMs(notes: readonly ChartNote[]): number {
   return Math.max(...notes.map((n) => n.startMs + n.durationMs));
 }
 
-export function LibraryPage() {
+export interface LibraryPageProps {
+  onSelectPlayChart?: (chart: ChartDocument) => void;
+}
+
+export function LibraryPage({ onSelectPlayChart }: LibraryPageProps = {}) {
   const [activeChart, setActiveChart] = useState<ChartDocument | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -356,10 +360,19 @@ export function LibraryPage() {
               {activeChart.meta.artist && <p className="chart-artist">{activeChart.meta.artist}</p>}
             </div>
             <div className="chart-actions">
+              {onSelectPlayChart && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onSelectPlayChart(activeChart)}
+                >
+                  开始演奏 ▶
+                </button>
+              )}
               <button type="button" className="btn-secondary" onClick={handleExportJson}>
                 导出 .gchart.json
               </button>
-              <button type="button" className="btn-primary" onClick={() => void handleSaveCurrent()}>
+              <button type="button" className="btn-secondary" onClick={() => void handleSaveCurrent()}>
                 保存到本地曲库
               </button>
             </div>
@@ -516,6 +529,15 @@ export function LibraryPage() {
                   </div>
                 </div>
                 <div className="saved-actions">
+                  {onSelectPlayChart && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => onSelectPlayChart(item)}
+                    >
+                      演奏
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-secondary"

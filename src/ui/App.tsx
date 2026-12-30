@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MicCaptureController, type CaptureMode, type RawAudioFrame } from '../audio';
+import type { ChartDocument } from '../chart';
 import { STANDARD_STRING_SPECS } from '../dsp/musicTheory';
 import { APP_VERSION } from '../game';
 import { loadAudioSettings, saveAudioSettings } from '../storage';
 import { CalibrationPanel } from './CalibrationPanel';
 import { LibraryPage } from './LibraryPage';
+import { PlayPage } from './PlayPage';
 import { TunerPage } from './TunerPage';
 
-type TabId = 'tuner' | 'library' | 'calibration' | 'overview';
+type TabId = 'play' | 'tuner' | 'library' | 'calibration' | 'overview';
 
 interface CapabilityCheck {
   id: string;
@@ -47,13 +49,13 @@ const MILESTONES: readonly MilestoneCard[] = [
   {
     id: 'M3',
     title: '6 弦滚动轨道与单音判定',
-    status: 'next',
+    status: 'done',
     summary: 'AudioContext 主时钟、拨弦起音检测、0.5x–1.5x 变速、A-B 循环与 Wait Mode。',
   },
   {
     id: 'M4',
     title: '和弦识别与双模式玩法',
-    status: 'planned',
+    status: 'next',
     summary: '4096 点 FFT → 12 维 Chroma 模板匹配，覆盖 12+ 常用开放和弦与混合谱面。',
   },
   {
@@ -123,7 +125,8 @@ function detectCapabilities(): CapabilityCheck[] {
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('tuner');
+  const [activeTab, setActiveTab] = useState<TabId>('play');
+  const [selectedPlayChart, setSelectedPlayChart] = useState<ChartDocument | null>(null);
   const [settings, setSettings] = useState(() => loadAudioSettings());
   const [isMicRunning, setIsMicRunning] = useState(false);
   const [captureMode, setCaptureMode] = useState<CaptureMode | null>(null);
@@ -203,7 +206,7 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="badge badge-offset">延迟补偿 {Math.round(settings.calibratedOffsetMs)} ms</span>
-          <span className="badge badge-ready">M2 Ready</span>
+          <span className="badge badge-ready">M3 Ready</span>
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             GitHub 仓库
           </a>
@@ -211,6 +214,15 @@ export function App() {
       </header>
 
       <nav className="tab-bar" role="tablist" aria-label="功能导航">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'play'}
+          className={`tab-btn ${activeTab === 'play' ? 'active' : ''}`}
+          onClick={() => setActiveTab('play')}
+        >
+          演奏 (Play)
+        </button>
         <button
           type="button"
           role="tab"
@@ -250,6 +262,24 @@ export function App() {
       </nav>
 
       <main className="main-content">
+        {activeTab === 'play' && (
+          <PlayPage
+            chart={selectedPlayChart}
+            mic={micRef.current}
+            isMicRunning={isMicRunning}
+            calibratedOffsetMs={settings.calibratedOffsetMs}
+            noiseGateRms={settings.noiseGateRms}
+            a4Hz={settings.a4Hz}
+            selectedDeviceId={settings.preferredDeviceId}
+            onStartMic={handleStartMic}
+            subscribeFrames={subscribeFrames}
+            onBackToLibrary={() => setActiveTab('library')}
+            onGoToCalibration={() => setActiveTab('calibration')}
+            onChartLoaded={(c) => setSelectedPlayChart(c)}
+            errorMsg={micError}
+          />
+        )}
+
         {activeTab === 'tuner' && (
           <TunerPage
             mic={micRef.current}
@@ -269,7 +299,14 @@ export function App() {
           />
         )}
 
-        {activeTab === 'library' && <LibraryPage />}
+        {activeTab === 'library' && (
+          <LibraryPage
+            onSelectPlayChart={(c) => {
+              setSelectedPlayChart(c);
+              setActiveTab('play');
+            }}
+          />
+        )}
 
         {activeTab === 'calibration' && (
           <CalibrationPanel
@@ -328,7 +365,7 @@ export function App() {
             <section className="panel">
               <div className="panel-header">
                 <h2>里程碑进度（M0 – M5）</h2>
-                <span className="pill-summary">M2 已完成</span>
+                <span className="pill-summary">M3 已完成</span>
               </div>
               <div className="milestone-grid">
                 {MILESTONES.map((m) => (

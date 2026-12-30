@@ -1153,3 +1153,247 @@ body {
   border-color: rgba(248, 113, 113, 0.35);
   color: #fca5a5;
 }
+
+/* M3 Play Highway & Result Page */
+.play-hud {
+  display: grid;
+  gap: 14px;
+}
+
+.play-hud-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.hud-scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.hud-stat {
+  min-width: 86px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(12, 16, 23, 0.7);
+  border: 1px solid var(--panel-border);
+  text-align: center;
+}
+
+.hud-stat span {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
+
+.hud-stat strong {
+  font-size: 18px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.play-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.toggle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip-toggle {
+  border: 1px solid var(--panel-border);
+  background: rgba(12, 16, 23, 0.65);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chip-toggle.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.loop-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(36, 48, 67, 0.7);
+}
+
+.loop-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.loop-select select {
+  background: #0c121b;
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.highway-panel {
+  padding: 12px;
+}
+
+.highway-canvas {
+  width: 100%;
+  height: 360px;
+  display: block;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+}
+
+/* Result Page */
+.result-hero {
+  display: grid;
+  gap: 16px;
+}
+
+.result-rank-wrap {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.rank-badge {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 38px;
+  font-weight: 900;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  border: 2px solid rgba(56, 189, 248, 0.5);
+}
+
+.rank-badge.rank-S {
+  background: rgba(52, 211, 153, 0.18);
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.rank-badge.rank-C,
+.rank-badge.rank-D {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.result-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.grade-counts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.grade-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.g-perfect {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.g-great {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.g-good {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.g-miss {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.histogram {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 6px;
+  align-items: end;
+  padding: 12px 6px 4px;
+  border-radius: 12px;
+  background: #0a0f16;
+  border: 1px solid var(--panel-border);
+}
+
+.hist-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.hist-count {
+  font-size: 10px;
+  color: var(--muted);
+  min-height: 14px;
+}
+
+.hist-bar-track {
+  width: 100%;
+  height: 110px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.hist-bar {
+  width: 72%;
+  border-radius: 6px 6px 0 0;
+  background: rgba(56, 189, 248, 0.72);
+  transition: height 0.2s ease;
+}
+
+.hist-bar.is-center {
+  background: rgba(52, 211, 153, 0.85);
+}
+
+.hist-label {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-actions {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
